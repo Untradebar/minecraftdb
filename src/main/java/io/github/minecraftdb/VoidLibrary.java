@@ -24,8 +24,9 @@ public final class VoidLibrary implements Listener {
     public static final String WORLD = "mcdb_library";
     public static final int CAPACITY = 64;
     /** Bump when the decorative layout changes. Rebuilds never touch barrels. */
-    public static final int STYLE = 3;
-    static final int CX = 0, CZ = -512, HALL = 25, ROOM = 16, PER_SIDE = 3, PER_LEVEL = 12, LEVEL_HEIGHT = 12, MAX_LEVELS = 20;
+    public static final int STYLE = 4;
+    static final int CX = 0, CZ = -512, HALL = 25, ROOM = 16, PER_SIDE = 3, LEVEL_HEIGHT = 12, MAX_LEVELS = 20;
+    public static final int PER_LEVEL = 12;
     public static final int MAX_ROOMS = PER_LEVEL * MAX_LEVELS;
     static final Material PLACEHOLDER = Material.BOOKSHELF;
     /** Barrel columns in room coordinates (u along the hall wall, v away from the hall). Two barrels per column. */
@@ -65,14 +66,17 @@ public final class VoidLibrary implements Listener {
         world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
         world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
         world.setGameRule(GameRule.DO_FIRE_TICK, false);
-        world.setStorm(false); world.setThundering(false); world.setTime(18000);
+        world.setStorm(false); world.setThundering(false); world.setTime(6000);
         if (!lobbyBuilt) {
             lobbyBuilt = true;
             if (plugin.getConfig().getInt("library.style", 1) < STYLE) {
                 rebuildAll(world);
                 plugin.getConfig().set("library.style", STYLE);
                 plugin.saveConfig();
-            } else halls(world);
+            } else {
+                halls(world);
+                built.addAll(roomTables().keySet());
+            }
             world.setSpawnLocation(CX, 65, CZ + 4);
         }
         return world;
@@ -103,7 +107,7 @@ public final class VoidLibrary implements Listener {
         if (!plugin.getConfig().contains(path)) return false;
         World world = world();
         int room = plugin.getConfig().getInt(path);
-        int topBefore = level(Collections.max(roomTables().keySet()));
+        int topBefore = plugin.getConfig().getInt("library.top-floor", level(room));
         for (int u = 0; u < ROOM; u++) for (int v = 1; v < ROOM; v++) for (int off = 0; off <= 6; off++) {
             Block block = at(world, room, u, v, off);
             if (container(block.getType())) throw new IllegalStateException("Room still contains a container at " + block.getX() + " " + block.getY() + " " + block.getZ() + ".");
@@ -117,6 +121,11 @@ public final class VoidLibrary implements Listener {
         int level = level(room);
         hall(world, level, level < topBefore, roomTables());
         return true;
+    }
+    /** The room of a table, or null if it has none. Never allocates. */
+    public Integer assignedRoom(String table) {
+        String path = "library.table-rooms." + table;
+        return plugin.getConfig().isInt(path) ? plugin.getConfig().getInt(path) : null;
     }
     public int room(String table, boolean allocate) {
         var section = plugin.getConfig().getConfigurationSection("library.table-rooms");
@@ -243,18 +252,67 @@ public final class VoidLibrary implements Listener {
     }
     private void halls(World world) {
         Map<Integer, String> rooms = roomTables();
-        int top = rooms.isEmpty() ? 0 : level(Collections.max(rooms.keySet()));
+        // Keep already built galleries when the last room upstairs is dropped.
+        int top = Math.max(Math.clamp(plugin.getConfig().getInt("library.top-floor"), 0, MAX_LEVELS - 1),
+                rooms.isEmpty() ? 0 : level(Collections.max(rooms.keySet())));
+        plugin.getConfig().set("library.top-floor", top);
         for (int level = 0; level <= top; level++) hall(world, level, level < top, rooms);
+        dome(world, top);
+    }
+
+    // Style 4: neoclassical stone library inspired by the Uncensored Library, scaled down to the existing footprint.
+    static final int DOME_R = 14, DOME_H = 10;
+    private static final Material[] ACCENTS = {Material.RED_STAINED_GLASS, Material.BLUE_STAINED_GLASS, Material.GREEN_STAINED_GLASS,
+            Material.PURPLE_STAINED_GLASS, Material.ORANGE_STAINED_GLASS, Material.CYAN_STAINED_GLASS, Material.MAGENTA_STAINED_GLASS,
+            Material.LIME_STAINED_GLASS, Material.LIGHT_BLUE_STAINED_GLASS, Material.YELLOW_STAINED_GLASS, Material.PINK_STAINED_GLASS,
+            Material.BROWN_STAINED_GLASS};
+    private static final Material[] CARPETS = {Material.RED_CARPET, Material.BLUE_CARPET, Material.GREEN_CARPET,
+            Material.PURPLE_CARPET, Material.ORANGE_CARPET, Material.CYAN_CARPET, Material.MAGENTA_CARPET,
+            Material.LIME_CARPET, Material.LIGHT_BLUE_CARPET, Material.YELLOW_CARPET, Material.PINK_CARPET,
+            Material.BROWN_CARPET};
+    /** Patterned stone floor of the hall: white rings, a dark compass rose and sea lanterns at the eight compass points. */
+    private static Material hallFloor(int dx, int dz) {
+        int ax = Math.abs(dx), az = Math.abs(dz);
+        if (ax == HALL || az == HALL) return Material.STONE_BRICKS;
+        double r = Math.sqrt(dx * dx + dz * dz);
+        if ((ax == 0 && az == 11) || (az == 0 && ax == 11) || (ax == 8 && az == 8)) return Material.SEA_LANTERN;
+        if (Math.floorMod(dx, 8) == 4 && Math.floorMod(dz, 8) == 4 && r > DOME_R + 2) return Material.SEA_LANTERN;
+        if (Math.abs(r - 6) < 0.5 || Math.abs(r - 12) < 0.5 || Math.abs(r - 18) < 0.5) return Material.POLISHED_DIORITE;
+        if ((dx == 0 || dz == 0) && r <= 12 || ax == az && r <= 8) return Material.POLISHED_DEEPSLATE;
+        return Material.POLISHED_ANDESITE;
+    }
+    /** Copper dome with ribs, a ring of glass and an oculus over the top hall. A lower floor never gets one. */
+    private void dome(World world, int top) {
+        int y0 = base(top) + LEVEL_HEIGHT;
+        double ri = DOME_R - 1.3, hi = DOME_H - 1.3;
+        for (int dx = -DOME_R; dx <= DOME_R; dx++) for (int dz = -DOME_R; dz <= DOME_R; dz++) {
+            double r = Math.sqrt(dx * dx + dz * dz);
+            if (r > DOME_R + 0.5) continue;
+            for (int dy = 0; dy <= DOME_H; dy++) {
+                double outer = (r * r) / ((DOME_R + 0.5) * (DOME_R + 0.5)) + (double) dy * dy / ((DOME_H + 0.5) * (DOME_H + 0.5));
+                double inner = (r * r) / (ri * ri) + (double) dy * dy / (hi * hi);
+                Material m;
+                if (outer > 1) continue;
+                if (inner < 1) m = Material.AIR;
+                else if (r <= 2.2) m = Material.GLASS;
+                else if (dy >= 2 && dy <= 3 && !(dx == 0 || dz == 0 || Math.abs(dx) == Math.abs(dz))) m = Material.LIGHT_BLUE_STAINED_GLASS;
+                else if (dx == 0 || dz == 0 || Math.abs(dx) == Math.abs(dz)) m = Material.WAXED_WEATHERED_CUT_COPPER;
+                else m = Material.WAXED_OXIDIZED_CUT_COPPER;
+                if (dy == 0 && m == Material.AIR) continue; // roof opening is drawn by hall()
+                set(world, CX + dx, y0 + dy, CZ + dz, m);
+            }
+        }
     }
     private void hall(World world, int level, boolean above, Map<Integer, String> rooms) {
         int y0 = base(level);
         for (int dx = -HALL; dx <= HALL; dx++) for (int dz = -HALL; dz <= HALL; dz++) {
             int x = CX + dx, z = CZ + dz;
             boolean ring = Math.abs(dx) == HALL || Math.abs(dz) == HALL;
-            boolean light = !ring && Math.floorMod(dx, 8) == 4 && Math.floorMod(dz, 8) == 4;
-            Material slab = ring ? Material.POLISHED_DEEPSLATE : light ? Material.SHROOMLIGHT : Math.abs(dx) <= 4 && Math.abs(dz) <= 4 ? Material.SPRUCE_PLANKS : Material.DARK_OAK_PLANKS;
-            if (level == 0) set(world, x, y0, z, slab);
-            set(world, x, y0 + LEVEL_HEIGHT, z, above && dx == 0 && dz == 2 ? Material.AIR : slab);
+            if (level == 0) set(world, x, y0, z, hallFloor(dx, dz));
+            Material lid;
+            if (above) lid = dx == 0 && dz == 2 ? Material.AIR : hallFloor(dx, dz);
+            else lid = !ring && dx * dx + dz * dz < (DOME_R - 1) * (DOME_R - 1) ? Material.AIR : Material.SMOOTH_STONE;
+            set(world, x, y0 + LEVEL_HEIGHT, z, lid);
             for (int off = 1; off < LEVEL_HEIGHT; off++) {
                 if (ring) { set(world, x, y0 + off, z, hallWall(level, dx, dz, off, rooms)); continue; }
                 set(world, x, y0 + off, z, hallInside(level, dx, dz, off, above, rooms));
@@ -283,27 +341,42 @@ public final class VoidLibrary implements Listener {
         return new int[] {3, -dz};
     }
     private static BlockData hallWall(int level, int dx, int dz, int off, Map<Integer, String> rooms) {
-        if (Math.abs(dx) == HALL && Math.abs(dz) == HALL) return Material.DARK_OAK_LOG.createBlockData();
+        if (Math.abs(dx) == HALL && Math.abs(dz) == HALL) return (off == LEVEL_HEIGHT - 1 ? Material.CHISELED_QUARTZ_BLOCK : Material.QUARTZ_PILLAR).createBlockData();
         int[] sa = sideOf(dx, dz);
         int a = sa[1];
-        if (a == -24 || a == -8 || a == 8 || a == 24) return Material.DARK_OAK_LOG.createBlockData();
+        if (a == -24 || a == -8 || a == 8 || a == 24) return (off == LEVEL_HEIGHT - 1 || off == 1 ? Material.CHISELED_QUARTZ_BLOCK : Material.QUARTZ_PILLAR).createBlockData();
         if (a >= -24 && a <= 23) {
             int k = (a + 24) / ROOM, u = a + 24 - ROOM * k;
             boolean exists = rooms.containsKey(level * PER_LEVEL + sa[0] * PER_SIDE + k);
             if (exists && (u == 7 || u == 8) && off <= 3) return Material.AIR.createBlockData();
-            if (exists && (u == 6 || u == 9) && off <= 4) return Material.STRIPPED_DARK_OAK_LOG.createBlockData();
-            if (exists && (u == 7 || u == 8) && off == 4) return Material.DARK_OAK_PLANKS.createBlockData();
+            if (exists && (u == 6 || u == 9) && off <= 4) return Material.QUARTZ_PILLAR.createBlockData();
+            if (exists && (u == 7 || u == 8) && off == 4) return Material.CHISELED_STONE_BRICKS.createBlockData();
         }
+        if (off == 1) return Material.STONE_BRICKS.createBlockData();
         if (off <= 4) return Material.BOOKSHELF.createBlockData();
-        if (off == 5 || off >= 10) return Material.DARK_OAK_PLANKS.createBlockData();
-        return Material.GLASS.createBlockData();
+        if (off == 5 || off == 10) return Material.CHISELED_STONE_BRICKS.createBlockData();
+        if (off >= 6 && off <= 8 && Math.floorMod(a, 4) != 0) return Material.GLASS.createBlockData();
+        if (off == 11) return Material.SMOOTH_STONE.createBlockData();
+        return Material.STONE_BRICKS.createBlockData();
     }
     private static BlockData hallInside(int level, int dx, int dz, int off, boolean above, Map<Integer, String> rooms) {
         int ax = Math.abs(dx), az = Math.abs(dz);
-        if (ax <= 1 && az <= 1) return (ax == 1 && az == 1 ? Material.DARK_OAK_LOG : Material.BOOKSHELF).createBlockData();
+        if (ax <= 1 && az <= 1) {
+            if (off == LEVEL_HEIGHT - 1) return (ax + az == 0 ? Material.SEA_LANTERN : Material.CHISELED_QUARTZ_BLOCK).createBlockData();
+            return (ax == 1 && az == 1 ? Material.QUARTZ_PILLAR : Material.QUARTZ_BLOCK).createBlockData();
+        }
+        // Twelve columns carry a lit circular cornice just below the dome.
+        int radius2 = ax * ax + az * az;
+        if (off == LEVEL_HEIGHT - 1 && radius2 >= 144 && radius2 <= 196)
+            return (ax == 0 || az == 0 || ax == az ? Material.SEA_LANTERN : Material.SMOOTH_QUARTZ).createBlockData();
+        int da = Math.abs(ax - 9) + Math.abs(az - 9);
+        int distance = Math.min(da, Math.abs(Math.max(ax, az) - 12) + Math.abs(Math.min(ax, az) - 5));
+        if (distance == 0) return (off == 1 || off >= 10 ? Material.CHISELED_QUARTZ_BLOCK : Material.QUARTZ_PILLAR).createBlockData();
+        if (distance == 1 && off == 10) return Material.SMOOTH_QUARTZ.createBlockData();
         if (off == 1) {
             if (ax == 2 && az == 2) return Material.LANTERN.createBlockData();
             if (ax == 23 && az == 23) return Material.POTTED_AZALEA_BUSH.createBlockData();
+            if ((ax == 9 && az == 8 || ax == 8 && az == 9)) return Material.POTTED_FERN.createBlockData();
             if (ax <= 2 && az <= 2 && !(dx == 0 && dz == 2 && (above || level > 0))) return Material.RED_CARPET.createBlockData();
             if (carpet(level, dx, dz, rooms)) return Material.RED_CARPET.createBlockData();
         }
@@ -324,23 +397,30 @@ public final class VoidLibrary implements Listener {
     private void buildRoom(World world, int room, String table) {
         if (!built.add(room)) return;
         roomBody(world, room, table);
-        halls(world);
+        int floor = level(room), top = plugin.getConfig().getInt("library.top-floor", -1);
+        if (floor > top) halls(world);
+        else hall(world, floor, floor < top, roomTables());
     }
     private void roomBody(World world, int room, String table) {
         int side = side(room);
+        Material glass = ACCENTS[room % ACCENTS.length];
         Set<Long> slots = new HashSet<>();
         for (int[] c : COLUMNS) slots.add((long) c[0] << 8 | c[1]);
         for (int u = 0; u < ROOM; u++) for (int v = 1; v < ROOM; v++) {
             boolean wall = u == 0 || u == ROOM - 1 || v == ROOM - 1;
             boolean rim = u == 1 || u == ROOM - 2 || v == ROOM - 2 || v == 1;
-            set(at(world, room, u, v, 0), (!wall && rim ? Material.SPRUCE_PLANKS : Material.DARK_OAK_PLANKS).createBlockData());
+            set(at(world, room, u, v, 0), (wall ? Material.STONE_BRICKS : rim ? Material.POLISHED_DIORITE : Material.POLISHED_ANDESITE).createBlockData());
             boolean light = (u == 5 || u == 10) && (v == 5 || v == 10);
-            set(at(world, room, u, v, 6), (light ? Material.SHROOMLIGHT : Material.DARK_OAK_PLANKS).createBlockData());
+            set(at(world, room, u, v, 6), (light ? Material.SEA_LANTERN : Material.SMOOTH_STONE).createBlockData());
             for (int off = 1; off <= 5; off++) {
                 Block block = at(world, room, u, v, off);
                 if (wall) {
                     boolean pillar = (u == 0 || u == ROOM - 1) && (v == ROOM - 1 || v % 5 == 0) || v == ROOM - 1 && u % 5 == 0;
-                    set(block, (pillar ? Material.DARK_OAK_LOG : off >= 3 && off <= 4 && v != ROOM - 1 ? Material.GLASS : Material.DARK_OAK_PLANKS).createBlockData());
+                    Material m = pillar ? (off == 5 ? Material.CHISELED_QUARTZ_BLOCK : Material.QUARTZ_PILLAR)
+                            : off == 5 ? Material.CHISELED_STONE_BRICKS
+                            : off >= 3 && off <= 4 ? glass
+                            : Material.STONE_BRICKS;
+                    set(block, m.createBlockData());
                     continue;
                 }
                 if (slots.contains((long) u << 8 | v)) {
@@ -351,7 +431,7 @@ public final class VoidLibrary implements Listener {
                     set(block, (off <= 4 ? Material.BOOKSHELF : Material.AIR).createBlockData());
                     continue;
                 }
-                set(block, roomInside(side, u, v, off));
+                set(block, roomInside(room, side, u, v, off));
             }
         }
         String[] text = label(room, table);
@@ -367,14 +447,14 @@ public final class VoidLibrary implements Listener {
             sign(world, s.getX(), s.getY(), s.getZ(), face, DyeColor.WHITE, "Barrels", (c * 2 + 1) + " - " + (c * 2 + 8));
         }
     }
-    private static BlockData roomInside(int side, int u, int v, int off) {
+    private static BlockData roomInside(int room, int side, int u, int v, int off) {
         boolean corner = (u == 1 || u == ROOM - 2) && (v == ROOM - 2 || v == ROOM - 3);
         if (corner) return (off <= 4 ? Material.BOOKSHELF : Material.AIR).createBlockData();
         if (off == 1) {
             if ((u == 1 || u == ROOM - 2) && v == 1) return Material.POTTED_FERN.createBlockData();
             if (u == 7 && v == 8) return facing(Material.LECTERN, inward(side));
             if (u == 8 && v == 8) return Material.DARK_OAK_FENCE.createBlockData();
-            if (u >= 5 && u <= 10 && v >= 5 && v <= 11) return Material.RED_CARPET.createBlockData();
+            if (u >= 5 && u <= 10 && v >= 5 && v <= 11) return CARPETS[room % CARPETS.length].createBlockData();
         }
         if (off == 2 && u == 8 && v == 8) return Material.DARK_OAK_PRESSURE_PLATE.createBlockData();
         if (off == 5 && (u == 7 || u == 8) && (v == 3 || v == 12)) return hangingLantern();

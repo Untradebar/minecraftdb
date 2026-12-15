@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- Compact daylight rotunda with twelve quartz columns, a compass mosaic and a copper dome above the highest gallery. Room carpets and stained glass share a color. The automatic style upgrade preserves the 81 × 81 footprint and existing barrel locations.
+- The viewer includes a clickable floor plan. Library table stats expose `library.room` (zero-based) and `library.floor` (one-based).
+
 ## 0.7.0
 
 Performance and robustness. Stored values and book data pages are unchanged.

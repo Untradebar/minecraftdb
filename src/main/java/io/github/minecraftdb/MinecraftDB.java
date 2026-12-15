@@ -633,6 +633,8 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         out.put("slots", slots); out.put("free_slots", slots - records);
         out.put("max_records", (long) Math.max(barrelCount, libraryTable(table) ? Math.min(VoidLibrary.CAPACITY, getConfig().getInt("storage.max-barrels-per-table")) : getConfig().getInt("storage.max-barrels-per-table")) * SLOTS);
         out.put("pages", pages); out.put("characters", characters); out.put("scanned_at", scannedAt); out.put("note", SCAN_NOTE);
+        Integer room = libraryTable(table) ? library.assignedRoom(table) : null;
+        if (room != null) out.put("library", Map.of("room", room, "floor", room / VoidLibrary.PER_LEVEL + 1));
         return out;
     }
 
