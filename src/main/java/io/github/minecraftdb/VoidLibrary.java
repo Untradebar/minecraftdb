@@ -92,6 +92,32 @@ public final class VoidLibrary implements Listener {
         return rooms.size();
     }
     public Location spawn() { return new Location(world(), CX + 0.5, 65, CZ + 4.5, 0, 0); }
+
+    /**
+     * Removes a table's room: room blocks become air (barrels must already be gone), the assignment is released
+     * and the hall level is redrawn, which closes the doorway and removes the door signs.
+     * Returns false when the table has no room.
+     */
+    public boolean removeRoom(String table) {
+        String path = "library.table-rooms." + table;
+        if (!plugin.getConfig().contains(path)) return false;
+        World world = world();
+        int room = plugin.getConfig().getInt(path);
+        int topBefore = level(Collections.max(roomTables().keySet()));
+        for (int u = 0; u < ROOM; u++) for (int v = 1; v < ROOM; v++) for (int off = 0; off <= 6; off++) {
+            Block block = at(world, room, u, v, off);
+            if (container(block.getType())) throw new IllegalStateException("Room still contains a container at " + block.getX() + " " + block.getY() + " " + block.getZ() + ".");
+        }
+        for (int u = 0; u < ROOM; u++) for (int v = 1; v < ROOM; v++) for (int off = 0; off <= 6; off++) {
+            Block block = at(world, room, u, v, off);
+            if (!block.getType().isAir()) block.setType(Material.AIR, false);
+        }
+        plugin.getConfig().set(path, null);
+        built.remove(room);
+        int level = level(room);
+        hall(world, level, level < topBefore, roomTables());
+        return true;
+    }
     public int room(String table, boolean allocate) {
         var section = plugin.getConfig().getConfigurationSection("library.table-rooms");
         Set<Integer> used = new HashSet<>();

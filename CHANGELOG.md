@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.0
+
+Performance and robustness. Stored values and book data pages are unchanged.
+
+- Per-table in-memory key index plus an LRU value cache (`index.value-cache-chars`). Single-record reads, writes, stats and key listings no longer scan or decode the whole table. Changes made behind the plugin's back are detected per slot and trigger one rebuild (409 `index_conflict` if it persists). `/mcdb reload-index [table]`.
+- Normal requests only do a cheap structural book check. Full decode/re-encode validation is reserved for `/check`, migration and index building.
+- Import apply runs as a background job: 202 + `job_id` + `Location`, progress at `GET /api/v1/jobs/{id}` and `/mcdb job <id>`. `import.batch-per-tick` (default 8), optional `import.save-world-after-job`.
+- Search and export load values in batches of 128 per main-thread task. Prefix-only searches never decode values.
+- `DELETE /api/v1/tables/{table}`: 204, 409 `table_not_empty`, `?force=true` archives records to `exports/` and removes barrels and, in the void library, the room including door and signs. `/mcdb drop <table> [force]` no longer blocks on externally destroyed barrels.
+- `/mcdb forget <table>` (unregister without touching blocks) and `/mcdb rebind <table>` (re-place destroyed barrels).
+- Opaque random ETags stored per book: delete and re-create no longer revives an old ETag (ABA). Old numeric ETags keep working until the next write. Unknown but well-formed `If-Match` values now return 412 instead of 400.
+- `GET /stats` survives broken tables (per-table `error`, `totals.failed_tables`).
+- `/check` reports barrels registered by more than one table (`cross_table_barrel`).
+- `rest.timeout-seconds` (default 20, was fixed 5).
+- Formatted JSON presentation pages only for values up to 4,000 characters.
+
 ## 0.6.0
 
 - New hub layout: a central entrance hall per floor with twelve table rooms around it (three per side). Every door has a glowing label. Floors stack with a ladder when more than twelve tables exist (max 240).

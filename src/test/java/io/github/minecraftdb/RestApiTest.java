@@ -176,15 +176,21 @@ public final class RestApiTest {
                 return job.snapshot();
             }
             public RestApi.Record get(String t,String k) { table(t); if(!records.containsKey(k)) throw new RestApi.ApiException(404,"record_not_found","Missing record."); return records.get(k); }
-            public RestApi.Record put(String t,String k,String v,Long ifMatch,boolean ifNoneMatch) {
+            public RestApi.Record put(String t,String k,String v,String ifMatch,boolean ifNoneMatch) {
                 table(t);
                 RestApi.Record cur=records.get(k);
                 if(ifNoneMatch && cur!=null) throw new RestApi.ApiException(412,"precondition_failed","Exists.");
-                if(ifMatch!=null && (cur==null || (ifMatch>=0 && ifMatch!=cur.version()))) throw new RestApi.ApiException(412,"precondition_failed","Changed.");
+                if(ifMatch!=null && (cur==null || (!ifMatch.equals("*") && !ifMatch.equals(cur.etag())))) throw new RestApi.ApiException(412,"precondition_failed","Changed.");
                 if(cur==null && records.size()>=27) throw new RestApi.ApiException(409,"table_full","Full.");
-                RestApi.Record r=new RestApi.Record(k,v,cur==null?1:cur.version()+1); records.put(k,r); return r;
+                RestApi.Record r=new RestApi.Record(k,v,cur==null?1:cur.version()+1,"e"+Long.toHexString(++etags)); records.put(k,r); return r;
             }
-            public void delete(String t,String k,Long ifMatch) { RestApi.Record cur=get(t,k); if(ifMatch!=null && ifMatch>=0 && ifMatch!=cur.version()) throw new RestApi.ApiException(412,"precondition_failed","Changed."); records.remove(k); }
+            private long etags=0x5eed;
+            public void delete(String t,String k,String ifMatch) { RestApi.Record cur=get(t,k); if(ifMatch!=null && !ifMatch.equals("*") && !ifMatch.equals(cur.etag())) throw new RestApi.ApiException(412,"precondition_failed","Changed."); records.remove(k); }
+            public void deleteTable(String t,boolean force) {
+                table(t);
+                if(!records.isEmpty() && !force) throw new RestApi.ApiException(409,"table_not_empty","Not empty.");
+                tables.remove(t); data.remove(t);
+            }
         };
         try (RestApi api=new RestApi("127.0.0.1",0,TOKEN,db,op -> {
             try { return main.submit(op).get(2,TimeUnit.SECONDS); }
@@ -208,18 +214,42 @@ public final class RestApiTest {
             check(request("POST","/api/v1/tables/shop",null,true).statusCode()==201,"create table");
             check(request("POST","/api/v1/tables/shop",null,true).statusCode()==409,"duplicate table");
             check(request("GET","/api/v1/tables",null,true).body().contains("shop"),"created table listed");
-            // optimistic concurrency
+            // optimistic concurrency with opaque ETags
             String c="/api/v1/tables/test/records/counter";
             var first=request("PUT",c,"{\"value\":\"1\"}",true,"If-None-Match","*");
-            check(first.statusCode()==200 && first.headers().firstValue("ETag").orElse("").equals("\"1\""),"create-only with ETag 1");
+            String e1=first.headers().firstValue("ETag").orElse("");
+            check(first.statusCode()==200 && e1.matches("\"[A-Za-z0-9_-]+\""),"create-only returns opaque ETag");
+            check(request("GET",c,null,true).headers().firstValue("ETag").orElse("").equals(e1),"GET returns same ETag");
             check(request("PUT",c,"{\"value\":\"x\"}",true,"If-None-Match","*").statusCode()==412,"create-only rejects existing");
-            check(request("PUT",c,"{\"value\":\"2\"}",true,"If-Match","\"1\"").body().contains("\"version\":2"),"matching version updates");
-            check(request("PUT",c,"{\"value\":\"lost\"}",true,"If-Match","\"1\"").statusCode()==412,"stale version rejected");
+            var second=request("PUT",c,"{\"value\":\"2\"}",true,"If-Match",e1);
+            String e2=second.headers().firstValue("ETag").orElse("");
+            check(second.body().contains("\"version\":2") && !e2.equals(e1),"matching ETag updates, new ETag");
+            check(request("PUT",c,"{\"value\":\"lost\"}",true,"If-Match",e1).statusCode()==412,"stale ETag rejected");
+            check(request("PUT",c,"{\"value\":\"lost\"}",true,"If-Match","W/"+e1).statusCode()==412,"stale weak ETag rejected");
             check(request("GET",c,null,true).body().contains("\"value\":\"2\""),"lost update prevented");
-            check(request("PUT",c,"{\"value\":\"3\"}",true,"If-Match","bogus").statusCode()==400,"invalid If-Match");
+            check(request("PUT",c,"{\"value\":\"3\"}",true,"If-Match","bogus").statusCode()==412,"unknown ETag rejected");
+            check(request("PUT",c,"{\"value\":\"3\"}",true,"If-Match","\"a b\"").statusCode()==400,"invalid If-Match");
             check(request("PUT","/api/v1/tables/test/records/nope","{\"value\":\"3\"}",true,"If-Match","*").statusCode()==412,"If-Match star needs record");
-            check(request("DELETE",c,null,true,"If-Match","\"1\"").statusCode()==412,"stale delete rejected");
-            check(request("DELETE",c,null,true,"If-Match","\"2\"").statusCode()==204,"versioned delete");
+            check(request("DELETE",c,null,true,"If-Match",e1).statusCode()==412,"stale delete rejected");
+            check(request("DELETE",c,null,true,"If-Match",e2).statusCode()==204,"versioned delete");
+            // ABA: delete + re-create restarts at version 1, but the old ETag must not match again
+            var again=request("PUT",c,"{\"value\":\"1\"}",true);
+            check(again.body().contains("\"version\":1") && !again.headers().firstValue("ETag").orElse("").equals(e1),"re-created record gets fresh ETag");
+            check(request("PUT",c,"{\"value\":\"aba\"}",true,"If-Match",e1).statusCode()==412,"ABA prevented");
+            check(request("DELETE",c,null,true).statusCode()==204,"cleanup counter");
+            // table deletion
+            check(request("POST","/api/v1/tables/tmp",null,true).statusCode()==201,"create tmp");
+            request("PUT","/api/v1/tables/tmp/records/k","{\"value\":\"v\"}",true);
+            var notEmpty=request("DELETE","/api/v1/tables/tmp",null,true);
+            check(notEmpty.statusCode()==409 && notEmpty.body().contains("table_not_empty"),"delete non-empty table refused");
+            check(request("DELETE","/api/v1/tables/tmp?force=maybe",null,true).statusCode()==400,"invalid force flag");
+            check(request("DELETE","/api/v1/tables/tmp?nuke=1",null,true).statusCode()==400,"unknown delete parameter");
+            check(request("DELETE","/api/v1/tables/tmp?force=true",null,true).statusCode()==204,"force delete table");
+            check(!request("GET","/api/v1/tables",null,true).body().contains("tmp"),"deleted table gone");
+            check(request("DELETE","/api/v1/tables/tmp",null,true).statusCode()==404,"delete missing table");
+            check(request("POST","/api/v1/tables/tmp2",null,true).statusCode()==201,"create tmp2");
+            check(request("DELETE","/api/v1/tables/tmp2",null,true).statusCode()==204,"delete empty table");
+            check(request("PATCH","/api/v1/tables/test",null,true).statusCode()==405,"table method not allowed");
             // search
             request("PUT","/api/v1/tables/test/records/kunde_1","{\"value\":\"{\\\"name\\\":\\\"Ada\\\",\\\"adresse\\\":{\\\"stadt\\\":\\\"Berlin\\\"}}\"}",true);
             request("PUT","/api/v1/tables/test/records/kunde_2","{\"value\":\"{\\\"name\\\":\\\"Bob\\\",\\\"adresse\\\":{\\\"stadt\\\":\\\"Hamburg\\\"}}\"}",true);

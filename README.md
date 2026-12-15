@@ -126,17 +126,17 @@ flowchart LR
     Books --> Save[Minecraft world saves]
 ```
 
-Table locations, allocator settings and the REST credential are configuration. Payloads live in books, not a hidden database or persistent search index. Search scans the books and sorts by key. Presentation pages may include a cover and formatted JSON; metadata identifies the original data-page range so display formatting does not rewrite the stored value. Legacy books remain readable.
+Table locations, allocator settings and the REST credential are configuration. Payloads live in books, not a hidden database. Each table gets an in-memory key index (rebuilt from the books after every restart) plus a bounded value cache, so single-record reads touch one slot instead of scanning the table. Presentation pages may include a cover and, for values up to 4,000 characters, formatted JSON; metadata identifies the original data-page range so display formatting does not rewrite the stored value. Legacy books remain readable.
 
 ## Honest limits
 
 - Names: 1–24 ASCII letters, digits, `_` or `-`, case-sensitive.
 - Values: strings, up to 100 data pages of 160 UTF-16 code units each. Supplementary characters consume two units. No promise of 16,000 arbitrary Unicode characters.
-- One book per slot, 27 slots per barrel. No query index, SQL, joins or transactional crash recovery.
-- World access runs on the main thread. Large scans/imports can affect ticks. No performance numbers are claimed.
+- One book per slot, 27 slots per barrel. Key index only (no value index), no SQL, joins or transactional crash recovery.
+- World access runs on the main thread. Imports run as tick-batched background jobs and value searches load in batches of 128, but `/check` and the first access of a table after a restart still decode every book once.
 - Cursor pages are not a cross-request snapshot. Concurrent inserts/deletes can change the results.
 - A successful write means live inventory was updated, **not fsynced**. Minecraft controls saves. Back up the world and plugin configuration together.
-- ETags provide optional conditional updates, not transactions. Current numeric versions reset when a key is deleted and recreated, so they do not prevent that ABA case.
+- ETags provide optional conditional updates, not transactions. They are random per write, so deleting and re-creating a key does not revive an old ETag.
 - Protection uses Bukkit events. Other plugins or administrator commands that directly edit blocks can bypass it. Never treat a barrel as a security vault.
 - Import validates input and capacity but is not a crash-safe transaction. Preview does not reserve capacity. Apply checks again.
 - Four HTTP workers, bounded queue. Overload can disconnect requests. Configure proxy timeouts and rate limits.
@@ -147,7 +147,7 @@ Table locations, allocator settings and the REST credential are configuration. P
 mvn clean package
 ```
 
-The Maven test phase runs codec, book-layout and real-HTTP tests. HTTP tests use a mock storage backend, so they complement rather than replace live Paper acceptance checks. See [verification notes](docs/TEST_PLAN.md).
+The Maven test phase runs codec, book-layout, real-HTTP, import-job, index and stats tests. HTTP tests use a mock storage backend, so they complement rather than replace live Paper acceptance checks. See [verification notes](docs/TEST_PLAN.md).
 
 [MIT licensed](LICENSE). Not affiliated with Mojang or Microsoft.
 

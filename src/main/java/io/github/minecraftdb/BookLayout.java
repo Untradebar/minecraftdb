@@ -42,8 +42,12 @@ public final class BookLayout {
                 + (pretty ? "\n\u00a77Formatiert: ab Seite " + (2 + dataPages) : "");
     }
 
-    /** Pretty JSON split into readable pages, or empty if the value is not a JSON object/array. */
+    /** Above this size the formatted copy is skipped: parsing and paging large JSON on the main thread costs more than it helps a reader. */
+    static final int PRETTY_MAX_CHARS = 4000;
+
+    /** Pretty JSON split into readable pages, or empty if the value is not a JSON object/array or too large. */
     static List<String> prettyPages(String value) {
+        if (value.length() > PRETTY_MAX_CHARS) return List.of();
         String t = value.strip();
         if (!(t.startsWith("{") || t.startsWith("["))) return List.of();
         JsonElement e;

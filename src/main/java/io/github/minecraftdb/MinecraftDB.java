@@ -32,7 +32,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class MinecraftDB extends JavaPlugin implements Listener {
     private static final String AUTHOR = "MinecraftDB";
     private static final int SLOTS = 27;
-    private NamespacedKey versionKey, dataStartKey, dataCountKey;
+    private NamespacedKey versionKey, dataStartKey, dataCountKey, etagKey;
     private static final String SCAN_NOTE = "Scan is not a world-save guarantee";
     private static final com.google.gson.Gson JSON = new com.google.gson.GsonBuilder().disableHtmlEscaping().create();
     private final Set<String> protectedBlocks = new HashSet<>();
@@ -43,11 +43,14 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         return VoidLibrary.WORLD.equals(worldName) ? VoidLibrary.generator() : null;
     }
     private volatile boolean stopping;
+    /** Read once on enable: the HTTP threads must not touch the Bukkit config. */
+    private volatile int timeoutSeconds = 20;
 
     @Override public void onEnable() {
         versionKey = new NamespacedKey(this, "version");
         dataStartKey = new NamespacedKey(this, "data_start");
         dataCountKey = new NamespacedKey(this, "data_count");
+        etagKey = new NamespacedKey(this, "etag");
         library = new VoidLibrary(this);
         getConfig().addDefault("library.enabled", false);
         getConfig().addDefault("tables", new LinkedHashMap<String, Object>());
@@ -55,6 +58,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         getConfig().addDefault("rest.host", "127.0.0.1");
         getConfig().addDefault("rest.port", 8765);
         getConfig().addDefault("rest.api-key", "");
+        getConfig().addDefault("rest.timeout-seconds", 20);
         getConfig().addDefault("storage.world", Bukkit.getWorlds().isEmpty() ? "world" : Bukkit.getWorlds().get(0).getName());
         getConfig().addDefault("storage.next-slot", 0);
         getConfig().addDefault("storage.spacing", 2);
@@ -71,6 +75,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         }
         migrateLegacyTables();
         cache = new ValueCache(getConfig().getLong("index.value-cache-chars"));
+        timeoutSeconds = Math.max(1, Math.min(300, getConfig().getInt("rest.timeout-seconds", 20)));
         saveConfig();
         try { java.nio.file.Files.setPosixFilePermissions(new java.io.File(getDataFolder(), "config.yml").toPath(),
                 java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")); }
@@ -309,14 +314,30 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         return value;
     }
 
-    private String etag(BookMeta meta) { return String.valueOf(version(meta)); }
+    private String etag(BookMeta meta) {
+        String stored = meta.getPersistentDataContainer().get(etagKey, PersistentDataType.STRING);
+        return stored != null ? stored : String.valueOf(version(meta)); // books written before 0.7
+    }
+
+    /** Random per write, so delete and re-create never reuses an ETag (no ABA). */
+    private static String newEtag() {
+        long n;
+        do n = SECURE.nextLong(); while (n == 0);
+        return "e" + Long.toHexString(n);
+    }
+    private static final java.security.SecureRandom SECURE = new java.security.SecureRandom();
+
+    private static void requireEtag(String ifMatch, TableIndex.Entry e) {
+        if (ifMatch != null && (e == null || (!ifMatch.equals("*") && !ifMatch.equals(e.etag()))))
+            throw new RestApi.ApiException(412, "precondition_failed", e == null ? "Record does not exist." : "Record changed. Current ETag: \"" + e.etag() + "\".");
+    }
 
     private RestApi.Record get(String table, String key) {
         return indexed(table, l -> {
             TableIndex.Entry e = l.idx().get(key);
             if (e == null) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
             if (readSlot(l, e, key) == null) throw new StaleIndex();
-            return new RestApi.Record(key, cachedValue(table, l, e, key), e.version());
+            return new RestApi.Record(key, cachedValue(table, l, e, key), e.version(), e.etag());
         });
     }
 
@@ -328,7 +349,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             List<RestApi.Record> out = new ArrayList<>(keys.size());
             for (String key : keys) {
                 TableIndex.Entry e = l.idx().get(key);
-                if (e != null) out.add(new RestApi.Record(key, cachedValue(table, l, e, key), e.version()));
+                if (e != null) out.add(new RestApi.Record(key, cachedValue(table, l, e, key), e.version(), e.etag()));
             }
             return out;
         });
@@ -356,21 +377,19 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         inventory(l.blocks().get(target[0])).setItem(target[1], built.item());
         l.idx().put(key, new TableIndex.Entry(target[0], target[1], nextVersion, built.etag(), built.pages(), value.length()));
         cache.put(table, key, value);
-        return new RestApi.Record(key, value, nextVersion);
+        return new RestApi.Record(key, value, nextVersion, built.etag());
     }
 
-    /** ifMatch: null = unconditional, -1 = must exist, n = must be version n. */
-    private RestApi.Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch) {
+    /** ifMatch: null = unconditional, "*" = must exist, otherwise the current opaque ETag. */
+    private RestApi.Record put(String table, String key, String value, String ifMatch, boolean ifNoneMatch) {
         BookCodec.name(key);
         BookCodec.encode(value);
         return indexed(table, l -> {
             TableIndex.Entry e = l.idx().get(key);
             if (e != null && readSlot(l, e, key) == null) throw new StaleIndex();
-            long current = e == null ? 0 : e.version();
             if (ifNoneMatch && e != null) throw new RestApi.ApiException(412, "precondition_failed", "Record already exists.");
-            if (ifMatch != null && (e == null || (ifMatch >= 0 && ifMatch != current)))
-                throw new RestApi.ApiException(412, "precondition_failed", "Record version changed. Current version: " + current + ".");
-            return writeRecord(table, l, key, value, e, current + 1);
+            requireEtag(ifMatch, e);
+            return writeRecord(table, l, key, value, e, (e == null ? 0 : e.version()) + 1);
         });
     }
 
@@ -386,6 +405,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         meta.getPersistentDataContainer().set(dataStartKey, PersistentDataType.INTEGER, layout.dataStart());
         meta.getPersistentDataContainer().set(dataCountKey, PersistentDataType.INTEGER, layout.dataCount());
         meta.getPersistentDataContainer().set(versionKey, PersistentDataType.LONG, nextVersion);
+        meta.getPersistentDataContainer().set(etagKey, PersistentDataType.STRING, newEtag());
         if (!book.setItemMeta(meta)) throw new IllegalStateException("Could not set book metadata.");
         BookMeta written = (BookMeta) book.getItemMeta();
         if (!value.equals(value(written)))
@@ -393,18 +413,106 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         return new Built(book, layout.pages().size(), etag(written));
     }
 
-    private void delete(String table, String key, Long ifMatch) {
+    private void delete(String table, String key, String ifMatch) {
         indexed(table, l -> {
             TableIndex.Entry e = l.idx().get(key);
             if (e == null) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
             if (readSlot(l, e, key) == null) throw new StaleIndex();
-            if (ifMatch != null && ifMatch >= 0 && ifMatch != e.version())
-                throw new RestApi.ApiException(412, "precondition_failed", "Record version changed. Current version: " + e.version() + ".");
+            requireEtag(ifMatch, e);
             inventory(l.blocks().get(e.barrel())).setItem(e.slot(), null);
             l.idx().remove(key);
             cache.remove(table, key);
             return null;
         });
+    }
+
+    private boolean activeJob(String table) {
+        for (ImportJob job : jobs.values()) if (job.table.equals(table) && !job.finished()) return true;
+        return false;
+    }
+
+    private static Map<String, Object> exportBody(String table, List<Map<String, Object>> rows) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("format", "minecraftdb-export"); body.put("version", 1); body.put("table", table);
+        body.put("exported_at", java.time.Instant.now().toString()); body.put("count", rows.size()); body.put("records", rows);
+        return body;
+    }
+    private static Map<String, Object> row(String key, String value, long version) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("key", key); row.put("value", value); row.put("version", version);
+        return row;
+    }
+    private static void writeNew(java.nio.file.Path file, Object body) throws java.io.IOException {
+        java.nio.file.Files.writeString(file, JSON.toJson(body), java.nio.charset.StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE);
+    }
+
+    private int writeExport(String table, java.nio.file.Path file) throws java.io.IOException {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (RestApi.Record r : records(table, keys(table))) rows.add(row(r.key(), r.value(), r.version()));
+        writeNew(file, exportBody(table, rows));
+        return rows.size();
+    }
+
+    /**
+     * Deletes a table. Barrels that were destroyed externally do not block. A non-empty table needs force;
+     * its readable records are archived to exports/ first (returned filename). Removes the barrels, the
+     * config entry, protection, the index and, for library tables, the room with door and signs.
+     */
+    private String deleteTable(String table, boolean force) {
+        List<Block> blocks = barrels(table); // 404 table_not_found
+        if (activeJob(table)) throw new RestApi.ApiException(409, "job_running", "An import job is running for this table.");
+        List<Block> present = new ArrayList<>();
+        boolean empty = true;
+        for (Block b : blocks) {
+            if (!(b.getState(false) instanceof Barrel barrel)) continue; // externally destroyed: nothing to remove
+            present.add(b);
+            if (!barrel.getInventory().isEmpty()) empty = false;
+        }
+        if (!empty && !force) throw new RestApi.ApiException(409, "table_not_empty", "Table still contains items. Use force=true to delete it anyway.");
+        String archived = null;
+        if (!empty) {
+            // Archive straight from the barrels, so a destroyed barrel or a broken book never blocks the delete.
+            archived = "deleted-" + table + "-" + java.time.Instant.now().toString().replace(':', '-') + ".json";
+            List<Map<String, Object>> rows = new ArrayList<>();
+            int skipped = 0;
+            for (Block b : present) for (ItemStack item : inventory(b).getContents()) {
+                if (item == null || item.getType().isAir()) continue;
+                BookMeta meta = record(item);
+                try {
+                    if (meta == null) throw new IllegalStateException();
+                    rows.add(row(meta.getTitle(), validateRecord(item, meta), version(meta)));
+                } catch (RuntimeException e) { skipped++; }
+            }
+            Map<String, Object> body = exportBody(table, rows);
+            body.put("skipped_items", skipped);
+            try { writeNew(exportPath(archived), body); }
+            catch (java.io.IOException e) { throw new RestApi.ApiException(500, "archive_failed", "Could not archive records before delete: " + e.getMessage()); }
+        }
+        boolean libraryRoom = !blocks.isEmpty() && library.owns(blocks.get(0).getWorld());
+        for (Block b : present) {
+            inventory(b).clear();
+            b.setType(Material.AIR, false);
+        }
+        if (libraryRoom) library.removeRoom(table);
+        getConfig().set("tables." + table, null);
+        saveConfig();
+        rebuildProtection();
+        return archived;
+    }
+
+    /** Restores registered barrels that were destroyed externally as empty barrels at the same position. Lost books stay lost. */
+    private String rebind(String table) {
+        int restored = 0;
+        List<String> blocked = new ArrayList<>();
+        for (Block b : barrels(table)) {
+            if (b.getType() == Material.BARREL) continue;
+            if (!b.getType().isAir() && b.getType() != VoidLibrary.PLACEHOLDER) { blocked.add(b.getX() + " " + b.getY() + " " + b.getZ() + " (" + b.getType() + ")"); continue; }
+            b.setType(Material.BARREL, false);
+            restored++;
+        }
+        rebuildProtection();
+        return "Rebind " + table + ": restored " + restored + " missing barrels as empty barrels" + (blocked.isEmpty() ? "." : ". Occupied by other blocks, left alone: " + blocked);
     }
 
     private String value(BookMeta meta) {
@@ -465,6 +573,17 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
 
     private Map<String, Object> check() {
         List<Map<String, Object>> issues = new ArrayList<>();
+        // Read-only: a barrel registered by two tables would let one table overwrite the other's books.
+        Map<String, String> owner = new HashMap<>();
+        for (String table : tableNames()) {
+            List<Block> blocks;
+            try { blocks = barrels(table); } catch (RuntimeException e) { continue; }
+            for (Block block : blocks) {
+                String other = owner.putIfAbsent(id(block), table);
+                if (other != null && !other.equals(table))
+                    issues.add(Map.of("table", table, "code", "cross_table_barrel", "message", "Barrel " + block.getX() + " " + block.getY() + " " + block.getZ() + " is also registered by table " + other + "."));
+            }
+        }
         for (String table : tableNames()) {
             Set<String> seen = new HashSet<>();
             try {
@@ -476,7 +595,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                         issues.add(Map.of("table", table, "code", "duplicate_barrel", "message", id(block)));
                         continue;
                     }
-                    if (!(block.getState() instanceof Barrel barrel)) {
+                    if (!(block.getState(false) instanceof Barrel barrel)) {
                         issues.add(Map.of("table", table, "code", "barrel_missing", "message", id(block)));
                         continue;
                     }
@@ -505,18 +624,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
 
     private Map<String, Object> stats(String table) {
         String scannedAt = java.time.Instant.now().toString();
-        if (table == null) {
-            List<Map<String, Object>> all = new ArrayList<>();
-            Map<String, Object> totals = new LinkedHashMap<>();
-            for (String field : List.of("barrels", "records", "slots", "free_slots", "max_records", "pages", "characters")) totals.put(field, 0L);
-            for (String name : tableNames()) {
-                Map<String, Object> one = stats(name);
-                all.add(one);
-                for (String field : totals.keySet()) totals.put(field, ((Number) totals.get(field)).longValue() + ((Number) one.get(field)).longValue());
-            }
-            totals.put("tables", all.size());
-            return Map.of("tables", all, "totals", totals, "scanned_at", scannedAt, "note", SCAN_NOTE);
-        }
+        if (table == null) return Stats.aggregate(tableNames(), this::stats, scannedAt, SCAN_NOTE);
         TableIndex idx = loaded(table).idx();
         long records = idx.records(), pages = idx.pages(), characters = idx.characters(), slots = idx.slots();
         int barrelCount = idx.barrels();
@@ -822,7 +930,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     private Object dispatch(java.util.concurrent.Callable<Object> operation) throws Exception {
         if (stopping || !isEnabled()) throw new RestApi.ApiException(503, "unavailable", "Plugin is stopping.");
         java.util.concurrent.Future<Object> future = Bukkit.getScheduler().callSyncMethod(this, operation);
-        try { return future.get(5, java.util.concurrent.TimeUnit.SECONDS); }
+        try { return future.get(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS); }
         catch (java.util.concurrent.ExecutionException e) {
             if (e.getCause() instanceof RuntimeException cause) throw cause;
             throw e;
@@ -846,8 +954,9 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             public List<String> keys(String table) { return MinecraftDB.this.keys(table); }
             public List<RestApi.Record> records(String table, List<String> keys) { return MinecraftDB.this.records(table, keys); }
             public RestApi.Record get(String table, String key) { return MinecraftDB.this.get(table, key); }
-            public RestApi.Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch) { return MinecraftDB.this.put(table, key, value, ifMatch, ifNoneMatch); }
-            public void delete(String table, String key, Long ifMatch) { MinecraftDB.this.delete(table, key, ifMatch); }
+            public RestApi.Record put(String table, String key, String value, String ifMatch, boolean ifNoneMatch) { return MinecraftDB.this.put(table, key, value, ifMatch, ifNoneMatch); }
+            public void delete(String table, String key, String ifMatch) { MinecraftDB.this.delete(table, key, ifMatch); }
+            public void deleteTable(String table, boolean force) { MinecraftDB.this.deleteTable(table, force); }
         };
     }
 
@@ -937,14 +1046,9 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                 case "export" -> {
                     exact(args, 3);
                     String table = BookCodec.name(args[1]);
-                    List<RestApi.Record> records = records(table, keys(table));
                     java.nio.file.Path file = exportPath(args[2]);
-                    Map<String, Object> body = new LinkedHashMap<>();
-                    body.put("format", "minecraftdb-export"); body.put("version", 1); body.put("table", table);
-                    body.put("exported_at", java.time.Instant.now().toString()); body.put("count", records.size()); body.put("records", records);
-                    java.nio.file.Files.writeString(file, JSON.toJson(body), java.nio.charset.StandardCharsets.UTF_8,
-                            java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE);
-                    sender.sendMessage("Exported " + records.size() + " records to exports/" + args[2] + ". " + SCAN_NOTE);
+                    int count = writeExport(table, file);
+                    sender.sendMessage("Exported " + count + " records to exports/" + args[2] + ". " + SCAN_NOTE);
                 }
                 case "import" -> {
                     if (args.length < 3 || args.length > 5) throw new IllegalArgumentException("Usage: /mcdb import <table> <filename> [apply] [overwrite]");
@@ -979,15 +1083,26 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                     sender.sendMessage("Adopted barrel as table " + args[1] + ".");
                 }
                 case "drop" -> {
+                    if (args.length < 2 || args.length > 3 || (args.length == 3 && !args[2].equalsIgnoreCase("force")))
+                        throw new IllegalArgumentException("Usage: /mcdb drop <table> [force]");
+                    String t = BookCodec.name(args[1]);
+                    String archived = deleteTable(t, args.length == 3);
+                    sender.sendMessage("Dropped table " + t + " and removed its barrels" + (archived == null ? "." : ". Records archived to exports/" + archived + "."));
+                }
+                case "forget" -> {
                     exact(args, 2);
                     String t = BookCodec.name(args[1]);
-                    for (Inventory inv : inventories(t)) if (!inv.isEmpty())
-                        throw new IllegalArgumentException("Table inventory is not empty. No items were removed.");
-                    for (Block b : barrels(t)) { protectedBlocks.remove(id(b)); b.setType(Material.AIR); }
+                    if (!getConfig().contains("tables." + t)) throw new RestApi.ApiException(404, "table_not_found", "Unknown table: " + t);
+                    if (activeJob(t)) throw new RestApi.ApiException(409, "job_running", "An import job is running for this table.");
+                    getConfig().createSection("library.forgotten." + t, getConfig().getConfigurationSection("tables." + t).getValues(true));
                     getConfig().set("tables." + t, null);
                     saveConfig();
-                    invalidate(t);
-                    sender.sendMessage("Dropped empty table " + t + " and removed its barrels.");
+                    rebuildProtection();
+                    sender.sendMessage("Forgot table " + t + ". No blocks were touched. Registration archived under library.forgotten." + t + ".");
+                }
+                case "rebind" -> {
+                    exact(args, 2);
+                    sender.sendMessage(rebind(BookCodec.name(args[1])));
                 }
                 case "reload-index" -> {
                     if (args.length > 2) throw new IllegalArgumentException("Usage: /mcdb reload-index [table]");
@@ -1045,6 +1160,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb library clear-old [apply] (remove the retired row layout after migration)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default, apply runs as a background job)\n/mcdb job <id>\n/mcdb reload-index [table]");
+        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb library clear-old [apply] (remove the retired row layout after migration)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> [force] (force archives records to exports/ first)\n/mcdb forget <table> (unregister only, blocks untouched)\n/mcdb rebind <table> (re-place destroyed barrels empty)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default, apply runs as a background job)\n/mcdb job <id>\n/mcdb reload-index [table]");
     }
 }

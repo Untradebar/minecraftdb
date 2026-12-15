@@ -12,7 +12,10 @@ import java.util.concurrent.*;
 
 /** HTTP transport. The supplied dispatcher owns thread confinement of the database. */
 public final class RestApi implements AutoCloseable {
-    public record Record(String key, String value, long version) {}
+    public record Record(String key, String value, long version, String etag) {
+        /** Legacy convenience: ETag derived from the version. */
+        public Record(String key, String value, long version) { this(key, value, version, String.valueOf(version)); }
+    }
     public interface Database {
         List<String> tables();
         int createTable(String table);
@@ -20,9 +23,11 @@ public final class RestApi implements AutoCloseable {
         /** Records for the given keys, in request order. Keys that no longer exist are skipped. Called on the world thread in small batches. */
         List<Record> records(String table, List<String> keys);
         Record get(String table, String key);
-        /** ifMatch: null unconditional, -1 must exist, n must equal current version. */
-        Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch);
-        void delete(String table, String key, Long ifMatch);
+        /** ifMatch: null unconditional, "*" must exist, otherwise must equal the current opaque ETag. */
+        Record put(String table, String key, String value, String ifMatch, boolean ifNoneMatch);
+        void delete(String table, String key, String ifMatch);
+        /** Removes a table, its barrels and (in the library) its room. force=false refuses non-empty tables with 409 table_not_empty. */
+        void deleteTable(String table, boolean force);
         /** table == null: all tables. */
         Map<String, Object> stats(String table);
         Map<String, Object> check();
@@ -98,9 +103,20 @@ public final class RestApi implements AutoCloseable {
             if (!p[0].equals("tables") || p.length<2) throw new ApiException(404,"not_found","Unknown endpoint.");
             String table=name(p[1]);
             if (p.length==2) {
-                require(method,"POST",x);
-                dispatcher.call(() -> db.createTable(table));
-                respond(x,201,Map.of("table",table));
+                switch (method) {
+                    case "POST" -> {
+                        if (!query.isEmpty()) throw new ApiException(400,"invalid_query","Create takes no parameters.");
+                        dispatcher.call(() -> db.createTable(table));
+                        respond(x,201,Map.of("table",table));
+                    }
+                    case "DELETE" -> {
+                        for (String k:query.keySet()) if (!k.equals("force")) throw new ApiException(400,"invalid_query","Unknown parameter: "+k+". Use force.");
+                        boolean force=flag(query,"force");
+                        dispatcher.call(() -> { db.deleteTable(table,force); return null; });
+                        x.sendResponseHeaders(204,-1);
+                    }
+                    default -> { x.getResponseHeaders().set("Allow","POST, DELETE"); throw new ApiException(405,"method_not_allowed","Use POST or DELETE."); }
+                }
                 return;
             }
             if (p.length==3) {
@@ -155,11 +171,11 @@ public final class RestApi implements AutoCloseable {
                         BookCodec.encode(value);
                     } catch (ApiException e) { throw e; }
                     catch (RuntimeException e) { throw new ApiException(400,"invalid_value","Expected {\"value\":\"text\"}, within 100 book pages."); }
-                    Long ifMatch=ifMatch(x);
+                    String ifMatch=ifMatch(x);
                     boolean ifNoneMatch=ifNoneMatch(x);
                     record(x,200,(Record)dispatcher.call(() -> db.put(table,key,value,ifMatch,ifNoneMatch)));
                 }
-                case "DELETE" -> { Long ifMatch=ifMatch(x); dispatcher.call(() -> { db.delete(table,key,ifMatch); return null; }); x.sendResponseHeaders(204,-1); }
+                case "DELETE" -> { String ifMatch=ifMatch(x); dispatcher.call(() -> { db.delete(table,key,ifMatch); return null; }); x.sendResponseHeaders(204,-1); }
                 default -> { x.getResponseHeaders().set("Allow","GET, PUT, DELETE"); throw new ApiException(405,"method_not_allowed","Use GET, PUT or DELETE."); }
             }
         } catch (ApiException e) { error(x,e.status,e.code,e.getMessage()); }
@@ -227,18 +243,19 @@ public final class RestApi implements AutoCloseable {
         return m;
     }
     private static void record(HttpExchange x,int status,Record r) throws IOException {
-        x.getResponseHeaders().set("ETag","\""+r.version()+"\"");
+        x.getResponseHeaders().set("ETag","\""+r.etag()+"\"");
         respond(x,status,recordMap(r));
     }
-    private static Long ifMatch(HttpExchange x) {
+    /** Opaque ETag token or "*". Weak prefixes and quotes are accepted. */
+    private static String ifMatch(HttpExchange x) {
         String h=x.getRequestHeaders().getFirst("If-Match");
         if (h==null) return null;
         h=h.trim();
-        if (h.equals("*")) return -1L;
+        if (h.equals("*")) return "*";
         if (h.startsWith("W/")) h=h.substring(2);
         if (h.length()>=2 && h.startsWith("\"") && h.endsWith("\"")) h=h.substring(1,h.length()-1);
-        try { long v=Long.parseLong(h); if (v<1) throw new NumberFormatException(); return v; }
-        catch (NumberFormatException e) { throw new ApiException(400,"invalid_precondition","If-Match must be an ETag like \"3\" or *."); }
+        if (!h.matches("[A-Za-z0-9_-]{1,64}")) throw new ApiException(400,"invalid_precondition","If-Match must be an ETag from a previous response, or *.");
+        return h;
     }
     private static boolean ifNoneMatch(HttpExchange x) {
         String h=x.getRequestHeaders().getFirst("If-None-Match");
