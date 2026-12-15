@@ -1,6 +1,8 @@
 <div align="center">
 
-# 📚 MinecraftDB
+<img src="docs/images/icon.svg" alt="MinecraftDB icon: a pixel barrel with a red book" width="96">
+
+# MinecraftDB
 ### Your database administrator is a creeper.
 
 **Real books. Real barrels. A surprisingly usable HTTP API.**
@@ -156,7 +158,9 @@ mvn clean package
 
 The Maven test phase runs codec, book-layout, real-HTTP, import-job, index and stats tests. HTTP tests use a mock storage backend, so they complement rather than replace live Paper acceptance checks. See [verification notes](docs/TEST_PLAN.md).
 
-[MIT licensed](LICENSE). Not affiliated with Mojang or Microsoft.
+[MIT licensed](LICENSE).
+
+**NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.** MinecraftDB is an independent community project with no partnership or business relationship with Mojang or Microsoft. It ships no Mojang assets; the icon is original pixel art. See [TRADEMARKS.md](TRADEMARKS.md).
 
 <div align="center">
 

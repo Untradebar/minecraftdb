@@ -35,7 +35,7 @@ SAFE_QUERY = re.compile(r"^[A-Za-z0-9%&=._~+\-*!'()]*$")
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
         "script-src 'self' 'unsafe-inline'"
     ),
     "X-Content-Type-Options": "nosniff",
