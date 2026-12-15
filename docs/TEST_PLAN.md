@@ -1,16 +1,32 @@
-# Manual and automated acceptance plan
+# Verification
 
-Status: pending unless stated otherwise. Run only on an owned disposable server/world, with synthetic records.
+## Automated
 
-1. Run `mvn -B clean package` and explicitly run `BookCodecTest`; standalone codec test was rerun and passed at handoff, full build pending. Confirm generated JAR and API compatibility. Make CI fail if tests fail.
-2. Install JAR and restart Paper. Confirm plugin enabled without exceptions; `/mcdb help` works as OP; unauthorized non-OP command rejected.
-3. Place an empty barrel, look at it, then run `/mcdb create customers`. Check config contains world UUID/coordinates only. Reject nonempty barrels, duplicate table name, and second registration of same barrel.
-4. `/mcdb put customers demo_001 {"name":"Demo","city":"Berlin"}`; `/mcdb get customers demo_001`; `/mcdb list customers`; `/mcdb tables`. Verify author/title/pages physically on the item, return it to its original slot. Use no real customer data.
-5. Update the same key, verify slot count stays constant; delete it, verify missing read and missing delete errors. Test multiple tables and case sensitivity.
-6. Test empty value via internal codec/API when available; whitespace, multiline, non-ASCII, emoji across page boundary, max pages and over-limit rejection. Compare exact stored string and returned value on a real server; report command-channel normalization separately.
-7. Fill 27 slots; verify next new insert fails cleanly and updating existing key still works. Verify no overwrite of unrelated items. Check duplicate keys, stacks and manipulated books. Current physical access protection is absent; the future fix must reject unsafe behavior.
-8. Create synthetic record; `/save-all flush`; stop normally; restart; read record and inspect book. Verify plugin config persists and payload is not present in external plugin files. Record expected save semantics vs. abrupt crash (only on disposable test copy).
-9. Back up world and plugin config together on stopped server, restore to a separate disposable instance and verify. Test missing world/barrel and document recovery limits; never use a real world for destructive tests.
-10. Once REST exists: verify auth, invalid data, request size, capacity and overload behavior; verify access is local by default, correct server-thread scheduling, shutdown, retries/timeouts and no payload sidecar. Run concurrent CRUD and restart checks.
+Run `mvn clean package`: standalone codec, BookLayout and HTTP integration suites execute via exec-maven-plugin in the test phase. The initial Surefire discovery can report zero JUnit tests; the subsequent exec suite summaries are the actual assertions.
 
-Record each outcome as PASS, FAIL, BLOCKED or NOT RUN, with environment, command/output and reproducible steps. Do not label v0.1 production-ready.
+0.4.0 observed: codec checks passed, 24 layout checks and 1,279 HTTP assertions passed. The HTTP backend is a mock with 1,007-record pagination, so this does not prove Bukkit persistence on its own.
+
+Run `python -m unittest discover -s demo -p 'test_*.py'`: six real-HTTP proxy tests cover static UI, token injection, forbidden writes/paths, Host restrictions, redirect refusal and unavailable upstream handling.
+
+## Live Paper verification, 0.4.0
+
+On Paper 26.3 / Java 25 with a world backup before update:
+
+- Existing eight tables passed the integrity scan without repair.
+- Previewing a 505-record import did not create records.
+- Apply allocated 19 barrels and stored 505 records.
+- JSON, Unicode, emoji and literal section-sign text round-tripped exactly.
+- Search pagination returned 500 then 5 distinct records, ending with null cursor.
+- Export matched original values. Default reimport skipped existing keys. Explicit overwrite changed the selected record.
+- Stats and check REST endpoints and console commands responded correctly.
+- Console JSON export and default import preview succeeded.
+- Only the verification table and its records were removed afterwards.
+- Local demo browser test loaded live tables/results, opened the book reader, showed no JavaScript errors and fit a 390-pixel viewport.
+
+## Still manual / limitations
+
+- Inspect the new in-game cover and pretty JSON view visually. Unit and live data-roundtrip tests do not establish that every font/glyph fits the Minecraft book UI.
+- Test explosion/hopper protection in a disposable world. User previously confirmed that breaking protected barrels was prevented.
+- No crash-recovery, ACID, performance or fsync guarantee. A clean integrity report is not evidence that the world was saved.
+- For a corruption drill, use a separate test table and backup. Verify missing barrels, malformed books and duplicate keys are reported without repair.
+- Test cursors with concurrent edits knowing that pagination is not a snapshot.

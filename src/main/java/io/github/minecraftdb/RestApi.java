@@ -6,6 +6,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -16,12 +17,17 @@ public final class RestApi implements AutoCloseable {
         List<String> tables();
         int createTable(String table);
         List<String> keys(String table);
-        /** All records of a table, for search. Called on the world thread. */
+        /** All records of a table. Called on the world thread. */
         List<Record> records(String table);
         Record get(String table, String key);
         /** ifMatch: null unconditional, -1 must exist, n must equal current version. */
         Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch);
         void delete(String table, String key, Long ifMatch);
+        /** table == null: all tables. */
+        Map<String, Object> stats(String table);
+        Map<String, Object> check();
+        /** Validated records. apply=false only previews. */
+        Map<String, Object> importRecords(String table, LinkedHashMap<String, String> records, boolean apply, boolean overwrite);
     }
     public interface Dispatcher { Object call(Callable<Object> operation) throws Exception; }
     public static final class ApiException extends RuntimeException {
@@ -29,8 +35,10 @@ public final class RestApi implements AutoCloseable {
         final String code;
         public ApiException(int status, String code, String message) { super(message); this.status=status; this.code=code; }
     }
-    private static final Gson JSON = new Gson();
+    private static final Gson JSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
     private static final int MAX_BODY = 131072;
+    static final int MAX_IMPORT_BODY = 16 * 1024 * 1024;
+    static final int MAX_IMPORT_RECORDS = 5000;
     private final HttpServer server;
     private final ThreadPoolExecutor workers;
     private final byte[] token;
@@ -51,6 +59,7 @@ public final class RestApi implements AutoCloseable {
     public int port() { return server.getAddress().getPort(); }
     @Override public void close() { server.stop(0); workers.shutdownNow(); }
 
+    @SuppressWarnings("unchecked")
     private void handle(HttpExchange x) throws IOException {
         try {
             String auth=x.getRequestHeaders().getFirst("Authorization");
@@ -60,56 +69,79 @@ public final class RestApi implements AutoCloseable {
             }
             String raw=x.getRequestURI().getRawPath();
             if (raw.length()>1024) throw new ApiException(400,"invalid_path","Path too long.");
-            String[] p=raw.split("/",-1);
+            if (!raw.startsWith("/api/v1/")) throw new ApiException(404,"not_found","Unknown endpoint.");
+            String[] p=raw.substring("/api/v1/".length()).split("/",-1);
             String method=x.getRequestMethod();
-            if (raw.equals("/api/v1/health")) { require(method,"GET",x); respond(x,200,Map.of("status","ok")); return; }
-            if (raw.equals("/api/v1/tables")) { require(method,"GET",x); respond(x,200,dispatcher.call(() -> Map.of("tables",db.tables()))); return; }
-            if (p.length==5 && p[1].equals("api") && p[2].equals("v1") && p[3].equals("tables")) {
-                require(method,"POST",x);
-                String t=name(p[4]);
-                dispatcher.call(() -> db.createTable(t));
-                respond(x,201,Map.of("table",t));
-                return;
-            }
-            if (p.length==6 && p[1].equals("api") && p[2].equals("v1") && p[3].equals("tables") && p[5].equals("search")) {
-                require(method,"GET",x);
-                String t=name(p[4]);
-                Map<String,String> q=query(x.getRequestURI().getRawQuery());
-                Search s=Search.of(q);
-                @SuppressWarnings("unchecked")
-                List<Record> all=(List<Record>)dispatcher.call(() -> db.records(t));
-                List<Map<String,Object>> hits=new ArrayList<>();
-                int total=0;
-                for (Record r:all) if (s.matches(r)) {
-                    total++;
-                    if (hits.size()<s.limit) hits.add(Map.of("key",r.key(),"value",r.value(),"version",r.version()));
+            Map<String,String> query=query(x.getRequestURI().getRawQuery());
+
+            // ---- global routes ----
+            if (p.length==1) {
+                switch (p[0]) {
+                    case "health" -> { require(method,"GET",x); respond(x,200,Map.of("status","ok")); return; }
+                    case "tables" -> { require(method,"GET",x); respond(x,200,dispatcher.call(() -> Map.of("tables",db.tables()))); return; }
+                    case "stats" -> { require(method,"GET",x); respond(x,200,dispatcher.call(() -> db.stats(null))); return; }
+                    case "check" -> { require(method,"GET",x); respond(x,200,dispatcher.call(db::check)); return; }
+                    default -> throw new ApiException(404,"not_found","Unknown endpoint.");
                 }
-                respond(x,200,Map.of("results",hits,"count",hits.size(),"total",total));
+            }
+            if (!p[0].equals("tables") || p.length<2) throw new ApiException(404,"not_found","Unknown endpoint.");
+            String table=name(p[1]);
+            if (p.length==2) {
+                require(method,"POST",x);
+                dispatcher.call(() -> db.createTable(table));
+                respond(x,201,Map.of("table",table));
                 return;
             }
-            if (p.length<6 || !p[1].equals("api") || !p[2].equals("v1") || !p[3].equals("tables") || !p[5].equals("records") || p.length>7)
-                throw new ApiException(404,"not_found","Unknown endpoint.");
-            String table=name(p[4]);
-            if (p.length==6) { require(method,"GET",x); respond(x,200,dispatcher.call(() -> Map.of("keys",db.keys(table)))); return; }
-            String key=name(p[6]);
+            if (p.length==3) {
+                switch (p[2]) {
+                    case "records" -> { require(method,"GET",x); respond(x,200,dispatcher.call(() -> Map.of("keys",db.keys(table)))); }
+                    case "stats" -> { require(method,"GET",x); respond(x,200,dispatcher.call(() -> db.stats(table))); }
+                    case "search" -> {
+                        require(method,"GET",x);
+                        Search s=Search.of(query);
+                        List<Record> all=new ArrayList<>((List<Record>)dispatcher.call(() -> db.records(table)));
+                        respond(x,200,s.run(all));
+                    }
+                    case "export" -> {
+                        require(method,"GET",x);
+                        List<Record> all=new ArrayList<>((List<Record>)dispatcher.call(() -> db.records(table)));
+                        all.sort(Comparator.comparing(Record::key));
+                        List<Map<String,Object>> out=new ArrayList<>();
+                        for (Record r:all) out.add(recordMap(r));
+                        Map<String,Object> body=new LinkedHashMap<>();
+                        body.put("format","minecraftdb-export"); body.put("version",1); body.put("table",table);
+                        body.put("exported_at",Instant.now().toString()); body.put("count",out.size()); body.put("records",out);
+                        x.getResponseHeaders().set("Content-Disposition","attachment; filename=\""+table+".minecraftdb.json\"");
+                        respond(x,200,body);
+                    }
+                    case "import" -> {
+                        require(method,"POST",x);
+                        boolean apply=flag(query,"apply"), overwrite=flag(query,"overwrite");
+                        for (String k:query.keySet()) if (!k.equals("apply") && !k.equals("overwrite"))
+                            throw new ApiException(400,"invalid_query","Unknown import parameter: "+k+". Use apply, overwrite.");
+                        LinkedHashMap<String,String> records=parseImport(body(x,MAX_IMPORT_BODY));
+                        respond(x,200,dispatcher.call(() -> db.importRecords(table,records,apply,overwrite)));
+                    }
+                    default -> throw new ApiException(404,"not_found","Unknown endpoint.");
+                }
+                return;
+            }
+            if (p.length!=4 || !p[2].equals("records")) throw new ApiException(404,"not_found","Unknown endpoint.");
+            String key=name(p[3]);
             switch(method) {
                 case "GET" -> record(x,200,(Record)dispatcher.call(() -> db.get(table,key)));
                 case "PUT" -> {
-                    String type=x.getRequestHeaders().getFirst("Content-Type");
-                    if (type==null || !type.split(";",2)[0].trim().equalsIgnoreCase("application/json"))
-                        throw new ApiException(400,"invalid_json","Content-Type must be application/json.");
-                    byte[] bytes=x.getRequestBody().readNBytes(MAX_BODY+1);
-                    if (bytes.length>MAX_BODY) throw new ApiException(413,"body_too_large","Request body exceeds 128 KiB.");
                     String value;
                     try {
-                        JsonElement parsed=JsonParser.parseString(new String(bytes,StandardCharsets.UTF_8));
+                        JsonElement parsed=JsonParser.parseString(new String(body(x,MAX_BODY),StandardCharsets.UTF_8));
                         if (!parsed.isJsonObject()) throw new IllegalArgumentException();
                         JsonObject body=parsed.getAsJsonObject();
                         JsonElement v=body.get("value");
                         if(body.size()!=1 || v==null || !v.isJsonPrimitive() || !v.getAsJsonPrimitive().isString()) throw new IllegalArgumentException();
                         value=v.getAsString();
                         BookCodec.encode(value);
-                    } catch (RuntimeException e) { throw new ApiException(400,"invalid_value","Expected {\"value\":\"text\"}, within 100 book pages."); }
+                    } catch (ApiException e) { throw e; }
+                    catch (RuntimeException e) { throw new ApiException(400,"invalid_value","Expected {\"value\":\"text\"}, within 100 book pages."); }
                     Long ifMatch=ifMatch(x);
                     boolean ifNoneMatch=ifNoneMatch(x);
                     record(x,200,(Record)dispatcher.call(() -> db.put(table,key,value,ifMatch,ifNoneMatch)));
@@ -122,9 +154,56 @@ public final class RestApi implements AutoCloseable {
         catch (Exception e) { error(x,503,"unavailable","Database unavailable. A timed-out write may already have completed; read before retrying."); }
         finally { x.close(); }
     }
+
+    private static byte[] body(HttpExchange x,int max) throws IOException {
+        String type=x.getRequestHeaders().getFirst("Content-Type");
+        if (type==null || !type.split(";",2)[0].trim().equalsIgnoreCase("application/json"))
+            throw new ApiException(400,"invalid_json","Content-Type must be application/json.");
+        byte[] bytes=x.getRequestBody().readNBytes(max+1);
+        if (bytes.length>max) throw new ApiException(413,"body_too_large","Request body exceeds "+(max/1024)+" KiB.");
+        return bytes;
+    }
+
+    /** Accepts {"records":[{"key","value"[,"version"]}]} including MinecraftDB export files. */
+    static LinkedHashMap<String,String> parseImport(byte[] bytes) {
+        JsonObject root;
+        try { root=JsonParser.parseString(new String(bytes,StandardCharsets.UTF_8)).getAsJsonObject(); }
+        catch (RuntimeException e) { throw new ApiException(400,"invalid_json","Expected a JSON object with a records array."); }
+        JsonElement arr=root.get("records");
+        if (arr==null || !arr.isJsonArray()) throw new ApiException(400,"invalid_import","Missing records array.");
+        if (arr.getAsJsonArray().size()>MAX_IMPORT_RECORDS) throw new ApiException(413,"too_many_records","At most "+MAX_IMPORT_RECORDS+" records per import.");
+        LinkedHashMap<String,String> out=new LinkedHashMap<>();
+        int i=0;
+        for (JsonElement e:arr.getAsJsonArray()) {
+            String where="records["+i+++"]";
+            if (!e.isJsonObject()) throw new ApiException(400,"invalid_import",where+" must be an object.");
+            JsonObject o=e.getAsJsonObject();
+            for (String k:o.keySet()) if (!Set.of("key","value","version").contains(k)) throw new ApiException(400,"invalid_import",where+" has unknown field "+k+".");
+            JsonElement k=o.get("key"), v=o.get("value");
+            if (k==null || !k.isJsonPrimitive() || !k.getAsJsonPrimitive().isString()) throw new ApiException(400,"invalid_import",where+".key must be a string.");
+            if (v==null || !v.isJsonPrimitive() || !v.getAsJsonPrimitive().isString()) throw new ApiException(400,"invalid_import",where+".value must be a string.");
+            String key;
+            try { key=BookCodec.name(k.getAsString()); } catch (IllegalArgumentException ex) { throw new ApiException(400,"invalid_import",where+": invalid key."); }
+            try { BookCodec.encode(v.getAsString()); } catch (IllegalArgumentException ex) { throw new ApiException(400,"invalid_import",where+" ("+key+"): value exceeds 100 book pages."); }
+            if (out.put(key,v.getAsString())!=null) throw new ApiException(400,"invalid_import","Duplicate key in import: "+key+".");
+        }
+        return out;
+    }
+
+    private static boolean flag(Map<String,String> q,String name) {
+        String v=q.get(name);
+        if (v==null || v.equals("false")) return false;
+        if (v.equals("true") || v.isEmpty()) return true;
+        throw new ApiException(400,"invalid_query",name+" must be true or false.");
+    }
+    private static Map<String,Object> recordMap(Record r) {
+        Map<String,Object> m=new LinkedHashMap<>();
+        m.put("key",r.key()); m.put("value",r.value()); m.put("version",r.version());
+        return m;
+    }
     private static void record(HttpExchange x,int status,Record r) throws IOException {
         x.getResponseHeaders().set("ETag","\""+r.version()+"\"");
-        respond(x,status,Map.of("key",r.key(),"value",r.value(),"version",r.version()));
+        respond(x,status,recordMap(r));
     }
     private static Long ifMatch(HttpExchange x) {
         String h=x.getRequestHeaders().getFirst("If-Match");
@@ -142,20 +221,26 @@ public final class RestApi implements AutoCloseable {
         if (h.trim().equals("*")) return true;
         throw new ApiException(400,"invalid_precondition","If-None-Match only supports *.");
     }
-    /** Search filter: every given condition must match. */
+
+    /** Search filter: every given condition must match. Results are sorted by key, paged by an opaque cursor. */
     public static final class Search {
-        final String prefix, q, field, equals; final int limit;
-        Search(String prefix,String q,String field,String equals,int limit) { this.prefix=prefix; this.q=q; this.field=field; this.equals=equals; this.limit=limit; }
+        final String prefix, q, field, equals, after; final int limit;
+        Search(String prefix,String q,String field,String equals,int limit,String after) { this.prefix=prefix; this.q=q; this.field=field; this.equals=equals; this.limit=limit; this.after=after; }
         static Search of(Map<String,String> m) {
-            for (String k:m.keySet()) if (!Set.of("prefix","q","field","equals","limit").contains(k))
-                throw new ApiException(400,"invalid_query","Unknown search parameter: "+k+". Use prefix, q, field, equals, limit.");
+            for (String k:m.keySet()) if (!Set.of("prefix","q","field","equals","limit","cursor").contains(k))
+                throw new ApiException(400,"invalid_query","Unknown search parameter: "+k+". Use prefix, q, field, equals, limit, cursor.");
             if (m.containsKey("field")!=m.containsKey("equals")) throw new ApiException(400,"invalid_query","field and equals must be used together.");
             int limit=50;
             if (m.containsKey("limit")) {
                 try { limit=Integer.parseInt(m.get("limit")); } catch (NumberFormatException e) { limit=-1; }
                 if (limit<1 || limit>500) throw new ApiException(400,"invalid_query","limit must be 1-500.");
             }
-            return new Search(m.get("prefix"),m.get("q"),m.get("field"),m.get("equals"),limit);
+            String after=null;
+            if (m.containsKey("cursor")) {
+                try { after=BookCodec.name(new String(Base64.getUrlDecoder().decode(m.get("cursor")),StandardCharsets.UTF_8)); }
+                catch (IllegalArgumentException e) { throw new ApiException(400,"invalid_cursor","Cursor is invalid. Use next_cursor from a previous response."); }
+            }
+            return new Search(m.get("prefix"),m.get("q"),m.get("field"),m.get("equals"),limit,after);
         }
         boolean matches(Record r) {
             if (prefix!=null && !r.key().startsWith(prefix)) return false;
@@ -171,6 +256,21 @@ public final class RestApi implements AutoCloseable {
                 return cur.getAsString().equalsIgnoreCase(equals);
             }
             return true;
+        }
+        Map<String,Object> run(List<Record> all) {
+            all.sort(Comparator.comparing(Record::key));
+            List<Map<String,Object>> hits=new ArrayList<>();
+            int total=0; boolean more=false;
+            for (Record r:all) {
+                if (!matches(r)) continue;
+                total++;
+                if (after!=null && r.key().compareTo(after)<=0) continue;
+                if (hits.size()<limit) hits.add(recordMap(r)); else more=true;
+            }
+            Map<String,Object> out=new LinkedHashMap<>();
+            out.put("results",hits); out.put("count",hits.size()); out.put("total",total);
+            out.put("next_cursor",more ? Base64.getUrlEncoder().withoutPadding().encodeToString(((String)hits.get(hits.size()-1).get("key")).getBytes(StandardCharsets.UTF_8)) : null);
+            return out;
         }
     }
     private static Map<String,String> query(String raw) {

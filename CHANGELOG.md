@@ -1,21 +1,32 @@
 # Changelog
 
+## 0.4.0
+
+- Read-only integrity scan (`/mcdb check`, `GET /check`), reporting missing barrels, invalid books and duplicate keys without repairing data.
+- Table/global statistics including physical pages and capacity. Every report states that a scan is not evidence of a saved world.
+- JSON export and preview-first import. Existing keys are skipped unless overwrite is explicitly requested. Input and capacity are checked before apply.
+- Stable-key cursor pagination for search, without a persistent index.
+- Book covers and optional pretty JSON presentation, separated from unchanged data pages. Legacy books remain readable.
+- Local read-only browser demo: tables, search, book reader, export and integrity reports. API credentials stay in the local Python proxy.
+- Redesigned README, updated API reference and archived prototype handoff documents.
+
+## 0.3.2
+
+- Search by key prefix, text substring or nested JSON field, with result limits.
+
+## 0.3.1
+
+- Right-click a book in a database barrel to read a copy without removing the stored item.
+
 ## 0.3.0
 
-- Tables place their own barrels in a sky storage grid (`/mcdb create`, `POST /api/v1/tables/{t}`), only into air.
-- Tables grow across multiple barrels automatically (default max 64 barrels = 1728 records).
-- Database barrels protected against breaking, explosions, fire, hoppers and inventory edits.
-- Record versions with ETag, If-Match and If-None-Match (412 on conflict).
-- `/mcdb where`, `/mcdb adopt`, `/mcdb drop` (empty tables only). Old single-barrel configs migrate automatically.
+- Automatic barrel placement, multi-barrel tables, barrel protection and numeric ETags.
+- Added `where`, `adopt` and empty-table `drop` commands. Migrated legacy single-barrel registrations.
 
 ## 0.2.0
 
-- Optional loopback REST API with generated bearer key, JSON errors and bounded HTTP workers.
-- GET tables/keys/records, PUT string values, DELETE records, authenticated listener health.
-- All world operations dispatched to the Minecraft main thread with bounded wait.
-- Explicit input/body/book capacity limits, owner-only configuration permissions where supported.
-- Real HTTP integration tests for CRUD, authentication, Unicode, capacity, errors and thread confinement.
+- Optional authenticated REST API, main-thread world operations and HTTP integration tests.
 
 ## 0.1.0
 
-- Initial barrel tables, book records, command CRUD and codec tests.
+- Initial command-based book database and codec tests.

@@ -1,5 +1,6 @@
 package io.github.minecraftdb;
 
+import com.google.gson.*;
 import java.net.URI;
 import java.net.http.*;
 import java.util.*;
@@ -19,19 +20,120 @@ public final class RestApiTest {
         return client.send(b.method(method,body==null?HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(body)).build(),HttpResponse.BodyHandlers.ofString());
     }
     private static void check(boolean ok,String message) { checks++; if(!ok) throw new AssertionError(message); }
+    private static JsonObject json(HttpResponse<String> response) {
+        check(response.statusCode()==200,"expected HTTP 200, got "+response.statusCode()+": "+response.body());
+        return JsonParser.parseString(response.body()).getAsJsonObject();
+    }
+    private static String batch(String... pairs) {
+        JsonArray records=new JsonArray();
+        for(int i=0;i<pairs.length;i+=2) {
+            JsonObject r=new JsonObject(); r.addProperty("key",pairs[i]); r.addProperty("value",pairs[i+1]); records.add(r);
+        }
+        JsonObject root=new JsonObject(); root.add("records",records); return root.toString();
+    }
+    private static void importExportTests() throws Exception {
+        String root="/api/v1/tables/shop", imp=root+"/import";
+        String payload=batch("zeta","Grüße 📚\nline two","alpha","{\"x\":1}");
+        JsonObject preview=json(request("POST",imp,payload,true));
+        check(!preview.get("apply").getAsBoolean() && preview.get("inserted").getAsInt()==2 && preview.get("can_apply").getAsBoolean(),"default import is preview");
+        check(json(request("GET",root+"/export",null,true)).get("count").getAsInt()==0,"preview leaves data unchanged");
+        JsonObject applied=json(request("POST",imp+"?apply=true",payload,true));
+        check(applied.get("apply").getAsBoolean() && applied.get("inserted").getAsInt()==2,"apply inserts");
+        var exported=request("GET",root+"/export",null,true);
+        JsonObject export=json(exported);
+        check(export.get("format").getAsString().equals("minecraftdb-export") && export.get("version").getAsInt()==1 && export.get("table").getAsString().equals("shop"),"export metadata");
+        java.time.Instant.parse(export.get("exported_at").getAsString());
+        check(exported.headers().firstValue("Content-Disposition").orElse("").contains("shop.minecraftdb.json"),"export download filename");
+        JsonArray rows=export.getAsJsonArray("records");
+        check(export.get("count").getAsInt()==2 && rows.get(0).getAsJsonObject().get("key").getAsString().equals("alpha") && rows.get(1).getAsJsonObject().get("key").getAsString().equals("zeta"),"export sorted");
+        check(rows.get(1).getAsJsonObject().get("value").getAsString().equals("Grüße 📚\nline two"),"export exact Unicode value");
+        JsonObject skip=json(request("POST",imp+"?apply=true",batch("alpha","changed"),true));
+        check(skip.get("skipped").getAsInt()==1 && skip.get("updated").getAsInt()==0,"default duplicate policy skip");
+        JsonObject original=json(request("GET",root+"/records/alpha",null,true));
+        check(original.get("value").getAsString().equals("{\"x\":1}") && original.get("version").getAsInt()==1,"skip preserves value and version");
+        JsonObject overwritePreview=json(request("POST",imp+"?overwrite=true",batch("alpha","changed"),true));
+        check(overwritePreview.get("updated").getAsInt()==1,"overwrite preview counts update");
+        check(json(request("GET",root+"/records/alpha",null,true)).equals(original),"overwrite preview does not mutate");
+        JsonObject overwrite=json(request("POST",imp+"?apply=true&overwrite=true",batch("alpha","changed"),true));
+        check(overwrite.get("updated").getAsInt()==1 && overwrite.get("skipped").getAsInt()==0,"overwrite applied");
+        JsonObject changed=json(request("GET",root+"/records/alpha",null,true));
+        check(changed.get("value").getAsString().equals("changed") && changed.get("version").getAsInt()==2,"overwrite increments version");
+        check(request("POST","/api/v1/tables/restore",null,true).statusCode()==201,"create restore table");
+        check(json(request("POST","/api/v1/tables/restore/import?apply=true",exported.body(),true)).get("inserted").getAsInt()==2,"export file imports without conversion");
+        check(json(request("GET","/api/v1/tables/restore/export",null,true)).getAsJsonArray("records").equals(rows),"export import round trip records");
+        for(String invalid:List.of("[]","{broken","{}","{\"records\":{}}","{\"records\":[null]}","{\"records\":[{\"key\":1,\"value\":\"v\"}]}","{\"records\":[{\"key\":\"x\",\"value\":null}]}","{\"records\":[{\"key\":\"x\",\"value\":\"v\",\"extra\":true}]}",batch("bad/key","v"),batch("same","a","same","b"),batch("big","x".repeat(16001)))) {
+            check(request("POST",imp+"?apply=true",invalid,true).statusCode()==400,"invalid import rejected");
+        }
+        JsonArray tooMany=new JsonArray();
+        for(int n=0;n<=RestApi.MAX_IMPORT_RECORDS;n++) { JsonObject row=new JsonObject(); row.addProperty("key","k"+n); row.addProperty("value","v"); tooMany.add(row); }
+        JsonObject oversized=new JsonObject(); oversized.add("records",tooMany);
+        check(request("POST",imp,oversized.toString(),true).statusCode()==413,"import record count limit");
+        check(request("POST",imp," ".repeat(RestApi.MAX_IMPORT_BODY+1),true).statusCode()==413,"import body size limit");
+        check(json(request("POST",imp+"?apply=false&overwrite=false",payload,true)).get("skipped").getAsInt()==2,"explicit false flags preserve preview skip defaults");
+        for(String query:List.of("apply=1","overwrite=yes","unknown=true")) check(request("POST",imp+"?"+query,payload,true).statusCode()==400,"invalid import query");
+        check(json(request("GET",root+"/records/alpha",null,true)).equals(changed),"bad input leaves existing data unchanged");
+        check(json(request("POST",imp,batch(),true)).get("inserted").getAsInt()==0,"empty import preview");
+        check(request("POST","/api/v1/tables/missing/import",payload,true).statusCode()==404,"import missing table");
+        for(String endpoint:List.of(root+"/export",root+"/stats","/api/v1/stats","/api/v1/check")) {
+            check(request("GET",endpoint,null,false).statusCode()==401,"new endpoint requires auth");
+            check(request("POST",endpoint,null,true).statusCode()==405,"read endpoint requires GET");
+        }
+        check(request("GET",imp,null,true).statusCode()==405,"import requires POST");
+        check(request("POST",imp,payload,false).statusCode()==401,"import requires auth");
+        check(request("GET","/api/v1/tables/missing/export",null,true).statusCode()==404,"export missing table");
+        check(request("GET","/api/v1/tables/missing/stats",null,true).statusCode()==404,"stats missing table");
+        check(json(request("GET",root+"/stats",null,true)).get("records").getAsInt()==2,"table stats count");
+        check(json(request("GET","/api/v1/stats",null,true)).getAsJsonObject("totals").get("records").getAsInt()==4,"global stats aggregate");
+        JsonObject health=json(request("GET","/api/v1/check",null,true));
+        check(health.get("ok").getAsBoolean() && health.getAsJsonArray("issues").isEmpty(),"check response");
+    }
     public static void main(String[] args) throws Exception {
-        Map<String,RestApi.Record> records=new HashMap<>();
+        Map<String,Map<String,RestApi.Record>> data=new HashMap<>();
+        data.put("test",new LinkedHashMap<>());
         Set<String> tables=new TreeSet<>(Set.of("test"));
         ExecutorService main=Executors.newSingleThreadExecutor(r -> new Thread(r,"test-world-thread"));
         RestApi.Database db=new RestApi.Database() {
+            private Map<String,RestApi.Record> records;
             private void table(String name) {
-                check(Thread.currentThread().getName().equals("test-world-thread"),"world thread confinement");
+                RestApiTest.check(Thread.currentThread().getName().equals("test-world-thread"),"world thread confinement");
                 if(!tables.contains(name)) throw new RestApi.ApiException(404,"table_not_found","Unknown table.");
+                records=data.get(name);
             }
             public List<String> tables() { return List.copyOf(tables); }
-            public int createTable(String t) { if(!tables.add(t)) throw new RestApi.ApiException(409,"table_exists","Exists."); return 1; }
+            public int createTable(String t) { if(!tables.add(t)) throw new RestApi.ApiException(409,"table_exists","Exists."); data.put(t,new LinkedHashMap<>()); return 1; }
             public List<String> keys(String t) { table(t); return records.keySet().stream().sorted().toList(); }
-            public List<RestApi.Record> records(String t) { table(t); return records.values().stream().sorted(Comparator.comparing(RestApi.Record::key)).toList(); }
+            // Deliberately unsorted so HTTP sorting is tested, not supplied by the mock.
+            public List<RestApi.Record> records(String t) { table(t); return List.copyOf(records.values()); }
+            public Map<String,Object> stats(String t) {
+                RestApiTest.check(Thread.currentThread().getName().equals("test-world-thread"),"stats world thread");
+                if(t!=null) { table(t); return Map.of("table",t,"records",records.size(),"slots",27,"free_slots",27-records.size()); }
+                return Map.of("tables",List.copyOf(tables),"totals",Map.of("records",data.values().stream().mapToInt(Map::size).sum()));
+            }
+            public Map<String,Object> check() {
+                RestApiTest.check(Thread.currentThread().getName().equals("test-world-thread"),"check world thread");
+                return Map.of("ok",true,"issues",List.of(),"tables",tables.size());
+            }
+            public Map<String,Object> importRecords(String t,LinkedHashMap<String,String> incoming,boolean apply,boolean overwrite) {
+                table(t);
+                int inserted=0,updated=0,skipped=0;
+                for(String k:incoming.keySet()) {
+                    if(!records.containsKey(k)) inserted++;
+                    else if(overwrite) updated++;
+                    else skipped++;
+                }
+                int free=27-records.size();
+                boolean fits=inserted<=free;
+                if(apply && !fits) throw new RestApi.ApiException(409,"table_full","Not enough free slots.");
+                if(apply) for(var e:incoming.entrySet()) {
+                    RestApi.Record previous=records.get(e.getKey());
+                    if(previous==null || overwrite) records.put(e.getKey(),new RestApi.Record(e.getKey(),e.getValue(),previous==null?1:previous.version()+1));
+                }
+                Map<String,Object> result=new LinkedHashMap<>();
+                result.put("table",t); result.put("apply",apply); result.put("overwrite",overwrite);
+                result.put("inserted",inserted); result.put("updated",updated); result.put("skipped",skipped);
+                result.put("required_slots",inserted); result.put("free_slots",free); result.put("new_barrels",0); result.put("can_apply",fits);
+                return result;
+            }
             public RestApi.Record get(String t,String k) { table(t); if(!records.containsKey(k)) throw new RestApi.ApiException(404,"record_not_found","Missing record."); return records.get(k); }
             public RestApi.Record put(String t,String k,String v,Long ifMatch,boolean ifNoneMatch) {
                 table(t);
@@ -101,8 +203,52 @@ public final class RestApiTest {
             for(String invalid:List.of("[]","{broken","{\"value\":12}","{\"value\":null}","{\"value\":{}}","{\"value\":\"x\",\"extra\":true}","{\"value\":\""+"a".repeat(16001)+"\"}"))
                 check(request("PUT",path,invalid,true).statusCode()==400,"invalid body rejected");
             check(request("PUT",path,"a".repeat(131073),true).statusCode()==413,"body limit");
+            importExportTests();
             for(int n=0;n<27;n++) check(request("PUT","/api/v1/tables/test/records/k"+n,"{\"value\":\"v\"}",true).statusCode()==200,"fill "+n);
             check(request("PUT",path,"{\"value\":\"overflow\"}",true).statusCode()==409,"capacity");
+            String fullImport="/api/v1/tables/test/import";
+            String overflow=batch("k0","must-not-change","extra","overflow");
+            JsonObject noRoom=json(request("POST",fullImport+"?overwrite=true",overflow,true));
+            check(!noRoom.get("can_apply").getAsBoolean() && noRoom.get("required_slots").getAsInt()==1 && noRoom.get("free_slots").getAsInt()==0,"capacity preview reports insufficient space");
+            check(request("POST",fullImport+"?apply=true&overwrite=true",overflow,true).statusCode()==409,"import capacity rejected");
+            JsonObject unchanged=json(request("GET","/api/v1/tables/test/records/k0",null,true));
+            check(unchanged.get("value").getAsString().equals("v") && unchanged.get("version").getAsInt()==1,"capacity preflight prevents partial overwrite");
+            check(request("GET","/api/v1/tables/test/records/extra",null,true).statusCode()==404,"capacity failure inserts nothing");
+            check(json(request("POST",fullImport+"?apply=true",batch("k0","ignored"),true)).get("skipped").getAsInt()==1,"skip succeeds in full table");
+            check(json(request("POST",fullImport+"?apply=true&overwrite=true",batch("k0","replacement"),true)).get("updated").getAsInt()==1,"overwrite needs no extra slot");
+            // Populate directly on the mock world thread, bypassing its 27-slot PUT capacity.
+            main.submit(() -> {
+                tables.add("large");
+                Map<String,RestApi.Record> large=new LinkedHashMap<>();
+                for(int n=1006;n>=0;n--) { String key=String.format(Locale.ROOT,"r%04d",n); large.put(key,new RestApi.Record(key,n%2==0?"even":"odd",1)); }
+                data.put("large",large);
+            }).get(2,TimeUnit.SECONDS);
+            String search="/api/v1/tables/large/search?limit=500";
+            List<String> seen=new ArrayList<>();
+            String cursor=null;
+            for(int page=0;page<3;page++) {
+                JsonObject result=json(request("GET",search+(cursor==null?"":"&cursor="+cursor),null,true));
+                check(result.get("total").getAsInt()==1007,"pagination total remains full match count");
+                check(result.get("count").getAsInt()==(page<2?500:7),"pagination page size");
+                for(JsonElement record:result.getAsJsonArray("results")) seen.add(record.getAsJsonObject().get("key").getAsString());
+                if(page<2) { check(!result.get("next_cursor").isJsonNull(),"nonfinal cursor present"); cursor=result.get("next_cursor").getAsString(); }
+                else check(result.get("next_cursor").isJsonNull(),"no final cursor");
+            }
+            check(seen.size()==1007 && new HashSet<>(seen).size()==1007,"pagination no duplicate or missing rows");
+            for(int n=0;n<1007;n++) check(seen.get(n).equals(String.format(Locale.ROOT,"r%04d",n)),"pagination sorted key "+n);
+            JsonObject filtered=json(request("GET",search+"&q=even",null,true));
+            check(filtered.get("total").getAsInt()==504 && filtered.get("count").getAsInt()==500,"filtered pagination first page");
+            JsonObject tail=json(request("GET",search+"&q=even&cursor="+filtered.get("next_cursor").getAsString(),null,true));
+            check(tail.get("count").getAsInt()==4 && tail.get("total").getAsInt()==504 && tail.get("next_cursor").isJsonNull(),"filtered pagination tail");
+            JsonObject exact=json(request("GET","/api/v1/tables/large/search?prefix=r100&limit=7",null,true));
+            check(exact.get("count").getAsInt()==7 && exact.get("next_cursor").isJsonNull(),"exactly full final page has no cursor");
+            JsonObject empty=json(request("GET",search+"&prefix=missing",null,true));
+            check(empty.get("count").getAsInt()==0 && empty.get("next_cursor").isJsonNull(),"empty results have no cursor");
+            for(String invalid:List.of("!","","Lw","YS9i")) {
+                var bad=request("GET",search+"&cursor="+invalid,null,true);
+                check(bad.statusCode()==400 && bad.body().contains("invalid_cursor"),"invalid cursor rejected");
+            }
+            check(request("GET","/api/v1/tables/large/search?limit=501",null,true).statusCode()==400,"pagination max limit");
             check(request("GET","/unknown",null,true).statusCode()==404,"unknown path");
         } finally { main.shutdownNow(); }
         try (RestApi api=new RestApi("127.0.0.1",0,TOKEN,db,op -> {throw new TimeoutException();})) {
@@ -110,6 +256,6 @@ public final class RestApiTest {
             var response=request("GET","/api/v1/tables",null,true);
             check(response.statusCode()==503 && response.body().contains("unavailable"),"unavailable maps to 503");
         }
-        System.out.println("RestApi: all "+checks+" checks passed (real HTTP, authentication, CRUD, table creation, ETag concurrency, search, Unicode, limits, thread confinement, failure mapping).");
+        System.out.println("RestApi: all "+checks+" checks passed (real HTTP, authentication, CRUD, table creation, ETag concurrency, search pagination, import/export, stats/check, Unicode, limits, thread confinement, failure mapping).");
     }
 }

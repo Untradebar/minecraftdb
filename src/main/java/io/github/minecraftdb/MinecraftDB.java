@@ -32,7 +32,9 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class MinecraftDB extends JavaPlugin implements Listener {
     private static final String AUTHOR = "MinecraftDB";
     private static final int SLOTS = 27;
-    private NamespacedKey versionKey;
+    private NamespacedKey versionKey, dataStartKey, dataCountKey;
+    private static final String SCAN_NOTE = "Scan is not a world-save guarantee";
+    private static final com.google.gson.Gson JSON = new com.google.gson.GsonBuilder().disableHtmlEscaping().create();
     private final Set<String> protectedBlocks = new HashSet<>();
     private RestApi rest;
     private volatile boolean stopping;
@@ -41,6 +43,8 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
 
     @Override public void onEnable() {
         versionKey = new NamespacedKey(this, "version");
+        dataStartKey = new NamespacedKey(this, "data_start");
+        dataCountKey = new NamespacedKey(this, "data_count");
         getConfig().addDefault("tables", new LinkedHashMap<String, Object>());
         getConfig().addDefault("rest.enabled", false);
         getConfig().addDefault("rest.host", "127.0.0.1");
@@ -128,7 +132,10 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
 
     /** Places a new barrel in the configured sky storage grid. Only ever replaces air. */
     private Block allocateBarrel() {
-        World w = Bukkit.getWorld(getConfig().getString("storage.world"));
+        return allocateBarrel(Bukkit.getWorld(getConfig().getString("storage.world")));
+    }
+
+    private Block allocateBarrel(World w) {
         if (w == null) throw new RestApi.ApiException(409, "world_unavailable", "Storage world is not loaded.");
         if (!getConfig().contains("storage.origin.x")) {
             Location spawn = w.getSpawnLocation();
@@ -142,7 +149,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         int slot = getConfig().getInt("storage.next-slot");
         for (int attempts = 0; attempts < 4096; attempts++, slot++) {
             Block b = w.getBlockAt(ox + (slot % row) * spacing, oy, oz + (slot / row) * spacing);
-            if (!b.getType().isAir()) continue;
+            if (!b.getType().isAir() || isProtected(b)) continue;
             b.setType(Material.BARREL);
             getConfig().set("storage.next-slot", slot + 1);
             return b;
@@ -188,7 +195,9 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
 
     private List<Inventory> inventories(String table) {
         List<Inventory> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
         for (Block b : barrels(table)) {
+            if (!seen.add(id(b))) throw new RestApi.ApiException(409, "duplicate_barrel", "A barrel is registered more than once.");
             if (!(b.getState() instanceof Barrel barrel)) throw new RestApi.ApiException(409, "barrel_missing", "A table barrel is missing at " + b.getX() + " " + b.getY() + " " + b.getZ() + ".");
             out.add(barrel.getInventory());
         }
@@ -219,15 +228,15 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private RestApi.Record get(String table, String key) {
-        Slot s = find(inventories(table), key);
+        Slot s = find(validatedInventories(table), key);
         if (s == null) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
         BookMeta meta = record(s.inventory().getItem(s.index()));
-        return new RestApi.Record(key, BookCodec.decode(meta.getPages()), version(meta));
+        return new RestApi.Record(key, value(meta), version(meta));
     }
 
     private List<String> keys(String table) {
         List<String> keys = new ArrayList<>();
-        for (Inventory inv : inventories(table)) for (ItemStack item : inv.getContents()) {
+        for (Inventory inv : validatedInventories(table)) for (ItemStack item : inv.getContents()) {
             BookMeta meta = record(item);
             if (meta != null) keys.add(meta.getTitle());
         }
@@ -236,20 +245,22 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
 
     /** ifMatch: null = unconditional, -1 = must exist, n = must be version n. */
     private RestApi.Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch) {
-        List<String> pages = BookCodec.encode(value);
-        List<Inventory> invs = inventories(table);
+        BookCodec.name(key);
+        BookCodec.encode(value);
+        List<Inventory> invs = validatedInventories(table);
         Slot s = find(invs, key);
         long current = s == null ? 0 : version(record(s.inventory().getItem(s.index())));
         if (ifNoneMatch && s != null) throw new RestApi.ApiException(412, "precondition_failed", "Record already exists.");
         if (ifMatch != null && (s == null || (ifMatch >= 0 && ifMatch != current)))
             throw new RestApi.ApiException(412, "precondition_failed", "Record version changed. Current version: " + current + ".");
+        ItemStack book = buildBook(table, key, value, current + 1);
         if (s == null) {
             for (Inventory inv : invs) { int free = inv.firstEmpty(); if (free >= 0) { s = new Slot(inv, free); break; } }
         }
         if (s == null) {
             if (invs.size() >= getConfig().getInt("storage.max-barrels-per-table"))
                 throw new RestApi.ApiException(409, "table_full", "Table reached storage.max-barrels-per-table.");
-            Block b = allocateBarrel();
+            Block b = allocateBarrel(barrels(table).get(0).getWorld());
             List<String> list = new ArrayList<>(getConfig().getStringList("tables." + table + ".barrels"));
             list.add(b.getX() + "," + b.getY() + "," + b.getZ());
             getConfig().set("tables." + table + ".barrels", list);
@@ -257,24 +268,231 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             saveConfig();
             s = new Slot(((Barrel) b.getState()).getInventory(), 0);
         }
-        ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
-        BookMeta meta = (BookMeta) book.getItemMeta();
-        if (!meta.setTitle(key)) throw new IllegalArgumentException("Invalid book title.");
-        meta.setAuthor(AUTHOR);
-        meta.setPages(pages);
-        meta.getPersistentDataContainer().set(versionKey, PersistentDataType.LONG, current + 1);
-        if (!book.setItemMeta(meta)) throw new IllegalStateException("Could not set book metadata.");
         s.inventory().setItem(s.index(), book);
         return new RestApi.Record(key, value, current + 1);
     }
 
+    private ItemStack buildBook(String table, String key, String value, long nextVersion) {
+        ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
+        BookMeta meta = (BookMeta) book.getItemMeta();
+        if (!meta.setTitle(key)) throw new IllegalArgumentException("Invalid book title.");
+        meta.setAuthor(AUTHOR);
+        BookLayout.Layout layout = BookLayout.build(table, key, nextVersion, value);
+        meta.setPages(layout.pages());
+        meta.getPersistentDataContainer().set(dataStartKey, PersistentDataType.INTEGER, layout.dataStart());
+        meta.getPersistentDataContainer().set(dataCountKey, PersistentDataType.INTEGER, layout.dataCount());
+        meta.getPersistentDataContainer().set(versionKey, PersistentDataType.LONG, nextVersion);
+        if (!book.setItemMeta(meta)) throw new IllegalStateException("Could not set book metadata.");
+        if (!value.equals(value((BookMeta) book.getItemMeta())))
+            throw new IllegalArgumentException("Book metadata cannot preserve this value exactly.");
+        return book;
+    }
+
     private void delete(String table, String key, Long ifMatch) {
-        Slot s = find(inventories(table), key);
+        Slot s = find(validatedInventories(table), key);
         if (s == null) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
         long current = version(record(s.inventory().getItem(s.index())));
         if (ifMatch != null && ifMatch >= 0 && ifMatch != current)
             throw new RestApi.ApiException(412, "precondition_failed", "Record version changed. Current version: " + current + ".");
         s.inventory().setItem(s.index(), null);
+    }
+
+    private String value(BookMeta meta) {
+        var pdc = meta.getPersistentDataContainer();
+        Integer start = pdc.get(dataStartKey, PersistentDataType.INTEGER);
+        Integer count = pdc.get(dataCountKey, PersistentDataType.INTEGER);
+        if (pdc.has(dataStartKey) != (start != null) || pdc.has(dataCountKey) != (count != null)
+                || (start == null) != (count == null)) throw new IllegalStateException("Invalid layout metadata.");
+        if (start != null && (start < 0 || count < 1 || start > meta.getPageCount() || count > meta.getPageCount() - start))
+            throw new IllegalStateException("Invalid data page range.");
+        return BookLayout.extract(meta.getPages(), start, count);
+    }
+
+    private void validateRecord(ItemStack item, BookMeta meta) {
+        if (meta == null) throw new RestApi.ApiException(409, "foreign_item", "Foreign item in table. Nothing was removed.");
+        try {
+            BookCodec.name(meta.getTitle());
+            if (item.getAmount() != 1 || version(meta) < 1 || version(meta) == Long.MAX_VALUE
+                    || meta.getPageCount() < 1 || meta.getPageCount() > BookLayout.MAX_BOOK_PAGES)
+                throw new IllegalStateException("Invalid book metadata.");
+            BookCodec.encode(value(meta));
+        } catch (RuntimeException e) {
+            throw new RestApi.ApiException(409, "invalid_book", "Invalid record book: " + meta.getTitle());
+        }
+    }
+
+    private List<Inventory> validatedInventories(String table) {
+        List<Inventory> invs = inventories(table);
+        if (invs.isEmpty()) throw new RestApi.ApiException(409, "barrel_missing", "Table has no registered barrels.");
+        Set<String> seen = new HashSet<>();
+        for (Inventory inv : invs) for (ItemStack item : inv.getContents()) {
+            if (item == null || item.getType().isAir()) continue;
+            BookMeta meta = record(item);
+            validateRecord(item, meta);
+            if (!seen.add(meta.getTitle())) throw new RestApi.ApiException(409, "duplicate_key", "Duplicate record key: " + meta.getTitle());
+        }
+        return invs;
+    }
+
+    private Map<String, Object> check() {
+        List<Map<String, Object>> issues = new ArrayList<>();
+        for (String table : tableNames()) {
+            Set<String> seen = new HashSet<>();
+            try {
+                List<Block> blocks = barrels(table);
+                if (blocks.isEmpty()) issues.add(Map.of("table", table, "code", "barrel_missing", "message", "No registered barrels."));
+                Set<String> locations = new HashSet<>();
+                for (Block block : blocks) {
+                    if (!locations.add(id(block))) {
+                        issues.add(Map.of("table", table, "code", "duplicate_barrel", "message", id(block)));
+                        continue;
+                    }
+                    if (!(block.getState() instanceof Barrel barrel)) {
+                        issues.add(Map.of("table", table, "code", "barrel_missing", "message", id(block)));
+                        continue;
+                    }
+                    for (ItemStack item : barrel.getInventory().getContents()) {
+                        if (item == null || item.getType().isAir()) continue;
+                        BookMeta meta = record(item);
+                        try { validateRecord(item, meta); }
+                        catch (RestApi.ApiException e) { issues.add(Map.of("table", table, "code", e.code, "message", e.getMessage())); }
+                        if (meta != null && !seen.add(meta.getTitle()))
+                            issues.add(Map.of("table", table, "code", "duplicate_key", "message", meta.getTitle()));
+                    }
+                }
+            } catch (RuntimeException e) {
+                issues.add(Map.of("table", table, "code", e instanceof RestApi.ApiException a ? a.code : "invalid_table", "message", String.valueOf(e.getMessage())));
+            }
+        }
+        List<Map<String, Object>> detailed = new ArrayList<>();
+        for (Map<String, Object> issue : issues) {
+            Map<String, Object> detail = new LinkedHashMap<>(issue);
+            detail.put("severity", "error"); detailed.add(detail);
+        }
+        String now = java.time.Instant.now().toString();
+        return Map.of("ok", issues.isEmpty(), "tables", tableNames().size(), "issues", detailed,
+                "scanned_at", now, "checked_at", now, "note", SCAN_NOTE);
+    }
+
+    private Map<String, Object> stats(String table) {
+        String scannedAt = java.time.Instant.now().toString();
+        if (table == null) {
+            List<Map<String, Object>> all = new ArrayList<>();
+            Map<String, Object> totals = new LinkedHashMap<>();
+            for (String field : List.of("barrels", "records", "slots", "free_slots", "max_records", "pages", "characters")) totals.put(field, 0L);
+            for (String name : tableNames()) {
+                Map<String, Object> one = stats(name);
+                all.add(one);
+                for (String field : totals.keySet()) totals.put(field, ((Number) totals.get(field)).longValue() + ((Number) one.get(field)).longValue());
+            }
+            totals.put("tables", all.size());
+            return Map.of("tables", all, "totals", totals, "scanned_at", scannedAt, "note", SCAN_NOTE);
+        }
+        List<Inventory> invs = validatedInventories(table);
+        long records = 0, pages = 0, characters = 0, slots = 0;
+        for (Inventory inv : invs) {
+            slots += inv.getSize();
+            for (ItemStack item : inv.getContents()) {
+                BookMeta meta = record(item);
+                if (meta != null) { records++; pages += meta.getPageCount(); characters += value(meta).length(); }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("table", table); out.put("barrels", invs.size()); out.put("records", records);
+        out.put("slots", slots); out.put("free_slots", slots - records);
+        out.put("max_records", (long) Math.max(invs.size(), getConfig().getInt("storage.max-barrels-per-table")) * SLOTS);
+        out.put("pages", pages); out.put("characters", characters); out.put("scanned_at", scannedAt); out.put("note", SCAN_NOTE);
+        return out;
+    }
+
+    /** Read-only allocation probe uses the same grid and per-barrel search window as allocateBarrel. */
+    private void probeCapacity(World world, int needed) {
+        if (needed == 0) return;
+        Location spawn = world.getSpawnLocation();
+        int ox = getConfig().getInt("storage.origin.x", spawn.getBlockX() + 64);
+        int oy = getConfig().getInt("storage.origin.y", world.getMaxHeight() - 8);
+        int oz = getConfig().getInt("storage.origin.z", spawn.getBlockZ() + 64);
+        if (oy < world.getMinHeight() || oy >= world.getMaxHeight()) throw new RestApi.ApiException(409, "storage_invalid", "storage.origin.y is outside the table world.");
+        int spacing = Math.max(1, getConfig().getInt("storage.spacing")), row = Math.max(1, getConfig().getInt("storage.row-length"));
+        int slot = getConfig().getInt("storage.next-slot");
+        for (int n = 0; n < needed; n++) {
+            boolean found = false;
+            for (int attempts = 0; attempts < 4096; attempts++, slot++) {
+                Block block = world.getBlockAt(ox + (slot % row) * spacing, oy, oz + (slot / row) * spacing);
+                if (block.getType().isAir() && !isProtected(block)) { slot++; found = true; break; }
+            }
+            if (!found) throw new RestApi.ApiException(409, "storage_full", "Insufficient free air blocks for import.");
+        }
+    }
+
+    private Map<String, Object> importRecords(String table, LinkedHashMap<String, String> records, boolean apply, boolean overwrite) {
+        BookCodec.name(table);
+        if (records == null || records.size() > RestApi.MAX_IMPORT_RECORDS) throw new IllegalArgumentException("Invalid import record count.");
+        LinkedHashMap<String, String> input = new LinkedHashMap<>(records);
+        // Validate even skipped values before any world/config write.
+        for (var entry : input.entrySet()) { BookCodec.name(entry.getKey()); BookCodec.encode(entry.getValue()); }
+        List<Inventory> invs = validatedInventories(table);
+        Set<String> existing = new HashSet<>();
+        int free = 0;
+        for (Inventory inv : invs) for (ItemStack item : inv.getContents()) {
+            if (item == null || item.getType().isAir()) free++;
+            else existing.add(record(item).getTitle());
+        }
+        int inserted = 0, updated = 0, skipped = 0;
+        for (String key : input.keySet()) {
+            if (!existing.contains(key)) inserted++;
+            else if (overwrite) updated++;
+            else skipped++;
+        }
+        // Exercise Bukkit metadata conversion for every prospective write before mutating anything.
+        Map<String, ItemStack> prepared = new LinkedHashMap<>();
+        for (var entry : input.entrySet()) if (overwrite || !existing.contains(entry.getKey())) {
+            Slot slot = find(invs, entry.getKey());
+            long nextVersion = slot == null ? 1 : version(record(slot.inventory().getItem(slot.index()))) + 1;
+            prepared.put(entry.getKey(), buildBook(table, entry.getKey(), entry.getValue(), nextVersion));
+        }
+        int newBarrels = Math.max(0, (inserted - free + SLOTS - 1) / SLOTS);
+        RestApi.ApiException capacityError = null;
+        try {
+            if (newBarrels > Math.max(0, getConfig().getInt("storage.max-barrels-per-table") - invs.size()))
+                throw new RestApi.ApiException(409, "table_full", "Import exceeds storage.max-barrels-per-table. Nothing was written.");
+            probeCapacity(barrels(table).get(0).getWorld(), newBarrels);
+        } catch (RestApi.ApiException e) { capacityError = e; }
+        if (apply && capacityError != null) throw capacityError;
+        // Apply never trusts a previous preview. Recheck all current inventories and capacity on the world thread.
+        if (apply) {
+            invs = validatedInventories(table);
+            World world = barrels(table).get(0).getWorld();
+            probeCapacity(world, newBarrels);
+            for (int n = 0; n < newBarrels; n++) {
+                Block block = allocateBarrel(world);
+                List<String> locations = new ArrayList<>(getConfig().getStringList("tables." + table + ".barrels"));
+                locations.add(block.getX() + "," + block.getY() + "," + block.getZ());
+                getConfig().set("tables." + table + ".barrels", locations);
+                protectedBlocks.add(id(block));
+                invs.add(((Barrel) block.getState()).getInventory());
+                saveConfig();
+            }
+            Map<String, Slot> targets = new HashMap<>();
+            Deque<Slot> empty = new ArrayDeque<>();
+            for (Inventory inv : invs) for (int i = 0; i < inv.getSize(); i++) {
+                ItemStack item = inv.getItem(i);
+                if (item == null || item.getType().isAir()) empty.add(new Slot(inv, i));
+                else targets.put(record(item).getTitle(), new Slot(inv, i));
+            }
+            for (var entry : prepared.entrySet()) {
+                Slot target = targets.get(entry.getKey());
+                if (target == null) target = empty.removeFirst();
+                target.inventory().setItem(target.index(), entry.getValue());
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("table", table); out.put("apply", apply); out.put("overwrite", overwrite);
+        out.put("inserted", inserted); out.put("updated", updated); out.put("skipped", skipped);
+        out.put("required_slots", inserted); out.put("free_slots", free); out.put("new_barrels", newBarrels); out.put("can_apply", capacityError == null);
+        if (capacityError != null) out.put("capacity_error", capacityError.getMessage());
+        out.put("note", "No transaction guarantee. " + SCAN_NOTE);
+        return out;
     }
 
     // ---------- REST bridge ----------
@@ -295,14 +513,19 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
 
     private RestApi.Database database() {
         return new RestApi.Database() {
+            public Map<String, Object> stats(String table) { return MinecraftDB.this.stats(table); }
+            public Map<String, Object> check() { return MinecraftDB.this.check(); }
+            public Map<String, Object> importRecords(String table, LinkedHashMap<String, String> records, boolean apply, boolean overwrite) {
+                return MinecraftDB.this.importRecords(table, records, apply, overwrite);
+            }
             public List<String> tables() { return tableNames(); }
             public int createTable(String table) { MinecraftDB.this.createTable(table); return 1; }
             public List<String> keys(String table) { return MinecraftDB.this.keys(table); }
             public List<RestApi.Record> records(String table) {
                 List<RestApi.Record> out = new ArrayList<>();
-                for (Inventory inv : inventories(table)) for (ItemStack item : inv.getContents()) {
+                for (Inventory inv : validatedInventories(table)) for (ItemStack item : inv.getContents()) {
                     BookMeta meta = record(item);
-                    if (meta != null) out.add(new RestApi.Record(meta.getTitle(), BookCodec.decode(meta.getPages()), version(meta)));
+                    if (meta != null) out.add(new RestApi.Record(meta.getTitle(), value(meta), version(meta)));
                 }
                 out.sort(Comparator.comparing(RestApi.Record::key));
                 return out;
@@ -359,6 +582,42 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         if (args.length == 0) { help(sender); return true; }
         try {
             switch (args[0].toLowerCase(Locale.ROOT)) {
+                case "check" -> { exact(args, 1); sender.sendMessage(JSON.toJson(check())); }
+                case "stats" -> {
+                    if (args.length > 2) throw new IllegalArgumentException("Usage: /mcdb stats [table]");
+                    sender.sendMessage(JSON.toJson(stats(args.length == 2 ? BookCodec.name(args[1]) : null)));
+                }
+                case "export" -> {
+                    exact(args, 3);
+                    String table = BookCodec.name(args[1]);
+                    List<RestApi.Record> records = database().records(table);
+                    java.nio.file.Path file = exportPath(args[2]);
+                    Map<String, Object> body = new LinkedHashMap<>();
+                    body.put("format", "minecraftdb-export"); body.put("version", 1); body.put("table", table);
+                    body.put("exported_at", java.time.Instant.now().toString()); body.put("count", records.size()); body.put("records", records);
+                    java.nio.file.Files.writeString(file, JSON.toJson(body), java.nio.charset.StandardCharsets.UTF_8,
+                            java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE);
+                    sender.sendMessage("Exported " + records.size() + " records to exports/" + args[2] + ". " + SCAN_NOTE);
+                }
+                case "import" -> {
+                    if (args.length < 3 || args.length > 5) throw new IllegalArgumentException("Usage: /mcdb import <table> <filename> [apply] [overwrite]");
+                    String table = BookCodec.name(args[1]);
+                    boolean apply = false, overwrite = false;
+                    for (int i = 3; i < args.length; i++) {
+                        if (args[i].equalsIgnoreCase("apply") && !apply) apply = true;
+                        else if (args[i].equalsIgnoreCase("overwrite") && !overwrite) overwrite = true;
+                        else throw new IllegalArgumentException("Only unique apply and overwrite flags are allowed.");
+                    }
+                    java.nio.file.Path file = exportPath(args[2]);
+                    if (!java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                        throw new IllegalArgumentException("Import must be a regular file in exports.");
+                    byte[] bytes;
+                    try (var stream = java.nio.file.Files.newInputStream(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        bytes = stream.readNBytes(RestApi.MAX_IMPORT_BODY + 1);
+                    }
+                    if (bytes.length > RestApi.MAX_IMPORT_BODY) throw new IllegalArgumentException("Import file exceeds 16 MiB.");
+                    sender.sendMessage((apply ? "Apply: " : "Preview (no writes): ") + JSON.toJson(importRecords(table, RestApi.parseImport(bytes), apply, overwrite)));
+                }
                 case "create" -> {
                     exact(args, 2);
                     String t = BookCodec.name(args[1]);
@@ -375,7 +634,8 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                 case "drop" -> {
                     exact(args, 2);
                     String t = BookCodec.name(args[1]);
-                    if (!keys(t).isEmpty()) throw new IllegalArgumentException("Table is not empty. Delete its records first.");
+                    for (Inventory inv : inventories(t)) if (!inv.isEmpty())
+                        throw new IllegalArgumentException("Table inventory is not empty. No items were removed.");
                     for (Block b : barrels(t)) { protectedBlocks.remove(id(b)); b.setType(Material.AIR); }
                     getConfig().set("tables." + t, null);
                     saveConfig();
@@ -403,10 +663,27 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                 case "delete" -> { exact(args, 3); delete(BookCodec.name(args[1]), BookCodec.name(args[2]), null); sender.sendMessage("Deleted " + args[1] + "/" + args[2]); }
                 default -> help(sender);
             }
+        } catch (java.io.IOException e) {
+            sender.sendMessage("MinecraftDB: File operation failed (existing exports are never overwritten): " + e.getMessage());
         } catch (IllegalArgumentException | IllegalStateException | RestApi.ApiException e) {
             sender.sendMessage("MinecraftDB: " + e.getMessage());
         }
         return true;
+    }
+
+    private java.nio.file.Path exportPath(String filename) throws java.io.IOException {
+        if (filename == null || !filename.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,119}") || filename.contains("..")
+                || filename.endsWith(".") || filename.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?"))
+            throw new IllegalArgumentException("Use a plain filename only, without paths or traversal.");
+        java.nio.file.Path root = getDataFolder().toPath().toAbsolutePath().normalize();
+        java.nio.file.Path directory = root.resolve("exports");
+        if (java.nio.file.Files.isSymbolicLink(directory)) throw new IllegalArgumentException("Exports directory cannot be a symbolic link.");
+        java.nio.file.Files.createDirectories(directory);
+        if (!directory.toRealPath().getParent().equals(root.toRealPath()))
+            throw new IllegalArgumentException("Exports directory must remain inside the plugin directory.");
+        java.nio.file.Path file = directory.resolve(filename);
+        if (java.nio.file.Files.isSymbolicLink(file)) throw new IllegalArgumentException("Symbolic links are not allowed.");
+        return file;
     }
 
     private static void exact(String[] args, int count) {
@@ -414,6 +691,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB 0.3.2\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)");
+        sender.sendMessage("MinecraftDB 0.3.2\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default)");
     }
 }
