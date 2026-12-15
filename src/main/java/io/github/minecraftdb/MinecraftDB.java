@@ -326,7 +326,17 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onClick(InventoryClickEvent e) {
-        if (isProtected(e.getView().getTopInventory())) e.setCancelled(true);
+        Inventory top = e.getView().getTopInventory();
+        if (!isProtected(top)) return;
+        e.setCancelled(true);
+        // Right-click a record book inside a database barrel: read it, never take it.
+        if (e.isRightClick() && e.getClickedInventory() == top && e.getWhoClicked() instanceof Player p) {
+            ItemStack item = top.getItem(e.getSlot());
+            if (record(item) != null) {
+                ItemStack copy = item.clone();
+                Bukkit.getScheduler().runTask(this, () -> { p.closeInventory(); p.openBook(copy); });
+            }
+        }
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDrag(InventoryDragEvent e) {
@@ -395,6 +405,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB 0.3.0\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)");
+        sender.sendMessage("MinecraftDB 0.3.1\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)");
     }
 }
