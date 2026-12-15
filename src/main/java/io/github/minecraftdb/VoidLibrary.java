@@ -15,12 +15,22 @@ import org.bukkit.event.player.*;
 import org.bukkit.event.weather.*;
 import org.bukkit.generator.ChunkGenerator;
 
-/** Lazily constructed, bounded rooms. No record payload is stored in configuration. */
+/**
+ * Hub library: one square entrance hall per level, twelve table rooms around it (three per side).
+ * Barrels sit in wall shelves inside each room. Free barrel slots hold a bookshelf placeholder.
+ * No record payload is stored in configuration.
+ */
 public final class VoidLibrary implements Listener {
     public static final String WORLD = "mcdb_library";
     public static final int CAPACITY = 64;
-    /** Bump when the decorative layout changes. Rebuilds never touch barrels or reserved barrel slots. */
-    public static final int STYLE = 2;
+    /** Bump when the decorative layout changes. Rebuilds never touch barrels. */
+    public static final int STYLE = 3;
+    static final int CX = 0, CZ = -512, HALL = 25, ROOM = 16, PER_SIDE = 3, PER_LEVEL = 12, LEVEL_HEIGHT = 12, MAX_LEVELS = 20;
+    public static final int MAX_ROOMS = PER_LEVEL * MAX_LEVELS;
+    static final Material PLACEHOLDER = Material.BOOKSHELF;
+    /** Barrel columns in room coordinates (u along the hall wall, v away from the hall). Two barrels per column. */
+    private static final int[][] COLUMNS = columns();
+
     private final MinecraftDB plugin;
     private final Set<Integer> built = new HashSet<>();
     private boolean lobbyBuilt;
@@ -42,7 +52,7 @@ public final class VoidLibrary implements Listener {
             @Override public boolean shouldGenerateDecorations() { return false; }
             @Override public boolean shouldGenerateMobs() { return false; }
             @Override public boolean shouldGenerateStructures() { return false; }
-            @Override public Location getFixedSpawnLocation(World world, Random random) { return new Location(world, 4.5, 65, -3.5); }
+            @Override public Location getFixedSpawnLocation(World world, Random random) { return new Location(world, CX + 0.5, 65, CZ + 4.5); }
         };
     }
     public boolean enabled() { return plugin.getConfig().getBoolean("library.enabled", false); }
@@ -62,8 +72,8 @@ public final class VoidLibrary implements Listener {
                 rebuildAll(world);
                 plugin.getConfig().set("library.style", STYLE);
                 plugin.saveConfig();
-            } else corridorsUpTo(world, maxRoom(roomTables()));
-            world.setSpawnLocation(4, 65, -3);
+            } else halls(world);
+            world.setSpawnLocation(CX, 65, CZ + 4);
         }
         return world;
     }
@@ -78,38 +88,89 @@ public final class VoidLibrary implements Listener {
     private int rebuildAll(World world) {
         Map<Integer, String> rooms = roomTables();
         for (var entry : rooms.entrySet()) { roomBody(world, entry.getKey(), entry.getValue()); built.add(entry.getKey()); }
-        corridorsUpTo(world, maxRoom(rooms));
+        halls(world);
         return rooms.size();
     }
-    public Location spawn() { return new Location(world(), 4.5, 65, -3.5, -90, 0); }
+    public Location spawn() { return new Location(world(), CX + 0.5, 65, CZ + 4.5, 0, 0); }
     public int room(String table, boolean allocate) {
         var section = plugin.getConfig().getConfigurationSection("library.table-rooms");
         Set<Integer> used = new HashSet<>();
         if (section != null) for (String key : section.getKeys(false)) {
             if (!section.isInt(key)) throw new IllegalStateException("Invalid library room assignment.");
             int value = section.getInt(key);
-            if (value < 0 || value > 10000 || !used.add(value)) throw new IllegalStateException("Duplicate/out-of-range library room assignment.");
+            if (value < 0 || value >= MAX_ROOMS || !used.add(value)) throw new IllegalStateException("Duplicate/out-of-range library room assignment.");
         }
         String path = "library.table-rooms." + table;
         if (plugin.getConfig().contains(path)) return plugin.getConfig().getInt(path);
-        int next = used.stream().mapToInt(Integer::intValue).max().orElse(-1) + 1;
-        if (next > 10000) throw new IllegalStateException("Library room limit reached.");
+        int next = 0;
+        while (used.contains(next)) next++;
+        if (next >= MAX_ROOMS) throw new IllegalStateException("Library room limit reached (" + MAX_ROOMS + " tables).");
         if (allocate) plugin.getConfig().set(path, next);
         return next;
     }
+
+    // ---------- geometry ----------
+
+    private static int[][] columns() {
+        List<int[]> list = new ArrayList<>();
+        for (int v = 3; v <= 12; v++) list.add(new int[] {1, v});
+        for (int u = 2; u <= 13; u++) list.add(new int[] {u, 14});
+        for (int v = 12; v >= 3; v--) list.add(new int[] {14, v});
+        if (list.size() * 2 != CAPACITY) throw new IllegalStateException("Library slot layout mismatch.");
+        return list.toArray(new int[0][]);
+    }
+    static int level(int room) { return room / PER_LEVEL; }
+    static int side(int room) { return room % PER_LEVEL / PER_SIDE; }
+    static int base(int level) { return 64 + LEVEL_HEIGHT * level; }
+    /** a runs along the hall wall, d is the distance from the hall centre. Sides: 0 north, 1 east, 2 south, 3 west. */
+    static int[] xz(int side, int a, int d) {
+        return switch (side) {
+            case 0 -> new int[] {CX + a, CZ - d};
+            case 1 -> new int[] {CX + d, CZ + a};
+            case 2 -> new int[] {CX - a, CZ + d};
+            default -> new int[] {CX - d, CZ - a};
+        };
+    }
+    static BlockFace inward(int side) { return new BlockFace[] {BlockFace.SOUTH, BlockFace.WEST, BlockFace.NORTH, BlockFace.EAST}[side]; }
+    static BlockFace along(int side) { return new BlockFace[] {BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST, BlockFace.NORTH}[side]; }
+    private static int roomA(int room, int u) { return -24 + ROOM * (room % PER_SIDE) + u; }
+    private static Block at(World world, int room, int u, int v, int off) {
+        int[] p = xz(side(room), roomA(room, u), HALL + v);
+        return world.getBlockAt(p[0], base(level(room)) + off, p[1]);
+    }
     public Block position(World world, int room, int index) {
         if (index < 0 || index >= CAPACITY) throw new RestApi.ApiException(409, "library_full", "A library room supports at most 64 barrels (1728 records).");
-        return world.getBlockAt(room * 32 + 3 + (index % 8) * 3, 65, 3 + (index / 8) * 3);
+        if (room < 0 || room >= MAX_ROOMS) throw new IllegalStateException("Library room out of range.");
+        int[] column = COLUMNS[index / 2];
+        return at(world, room, column[0], column[1], 1 + index % 2);
+    }
+    /** True when every barrel of the table already sits at its slot in the current layout. */
+    public boolean onLayout(String table, List<Block> barrels) {
+        if (!plugin.getConfig().contains("library.table-rooms." + table) || barrels.isEmpty()) return false;
+        int room = room(table, false);
+        for (int i = 0; i < barrels.size(); i++) {
+            Block b = barrels.get(i);
+            if (i >= CAPACITY || !owns(b.getWorld()) || !b.equals(position(b.getWorld(), room, i))) return false;
+        }
+        return true;
+    }
+    private static boolean free(Block block) { return block.getType().isAir() || block.getType() == PLACEHOLDER; }
+    private BlockFace barrelFacing(int room, int index) {
+        int[] column = COLUMNS[index / 2];
+        int side = side(room);
+        if (column[0] == 1) return along(side);
+        if (column[0] == 14) return along(side).getOppositeFace();
+        return inward(side);
     }
     public Block allocate(String table, int index) {
         int room = room(table, true);
         World world = world();
         Block target = position(world, room, index);
-        if (!target.getType().isAir()) throw new RestApi.ApiException(409, "library_occupied", "Library barrel position is occupied. Nothing overwritten.");
+        if (!free(target)) throw new RestApi.ApiException(409, "library_occupied", "Library barrel position is occupied. Nothing overwritten.");
         buildRoom(world, room, table);
         if (changes != null) changes.add(target.getState());
         target.setType(Material.BARREL, false);
-        Directional data = (Directional) target.getBlockData(); data.setFacing(BlockFace.NORTH); target.setBlockData(data, false);
+        Directional data = (Directional) target.getBlockData(); data.setFacing(barrelFacing(room, index)); target.setBlockData(data, false);
         Barrel barrel = (Barrel) target.getState(); barrel.setCustomName(table + " / " + (index + 1) + " of 64"); barrel.update();
         return target;
     }
@@ -118,9 +179,12 @@ public final class VoidLibrary implements Listener {
         World world = Bukkit.getWorld(WORLD);
         int room = room(table, false);
         if (world != null) for (int i = first; i < first + count; i++)
-            if (!position(world, room, i).getType().isAir()) throw new RestApi.ApiException(409, "library_occupied", "Library target is occupied.");
+            if (!free(position(world, room, i))) throw new RestApi.ApiException(409, "library_occupied", "Library target is occupied.");
     }
-    // ---------- decoration (style 2: warm wooden library) ----------
+    /** Bounds of the retired row layout (0.5.0 / 0.5.1) for cleanup, as {minX, maxX, minZ, maxZ, minY, maxY}. */
+    public static int[] legacyBounds(int maxRoom) { return new int[] {-1, (maxRoom + 1) * 32, -6, 28, 64, 70}; }
+
+    // ---------- decoration ----------
 
     private Map<Integer, String> roomTables() {
         Map<Integer, String> rooms = new TreeMap<>();
@@ -128,23 +192,15 @@ public final class VoidLibrary implements Listener {
         if (section != null) for (String table : section.getKeys(false)) rooms.put(section.getInt(table), table);
         return rooms;
     }
-    private static int maxRoom(Map<Integer, String> rooms) { return rooms.isEmpty() ? 0 : Collections.max(rooms.keySet()); }
     private static boolean container(Material type) {
         return type == Material.BARREL || type == Material.CHEST || type == Material.TRAPPED_CHEST || Tag.SHULKER_BOXES.isTagged(type);
     }
-    /** Barrel slots must stay untouched so allocation and probing keep working. */
-    static boolean reserved(int x, int y, int z) {
-        if (y != 65 || x < 0 || z < 3 || z > 24 || (z - 3) % 3 != 0) return false;
-        int rel = Math.floorMod(x, 32);
-        return rel >= 3 && rel <= 24 && (rel - 3) % 3 == 0;
-    }
-    private void set(World world, int x, int y, int z, BlockData data) {
-        if (reserved(x, y, z)) return;
-        Block block = world.getBlockAt(x, y, z);
+    private void set(Block block, BlockData data) {
         if (container(block.getType()) || block.getBlockData().equals(data)) return;
         if (changes != null) changes.add(block.getState());
         block.setBlockData(data, false);
     }
+    private void set(World world, int x, int y, int z, BlockData data) { set(world.getBlockAt(x, y, z), data); }
     private void set(World world, int x, int y, int z, Material type) { set(world, x, y, z, type.createBlockData()); }
     private static BlockData facing(Material type, BlockFace face) {
         BlockData data = type.createBlockData();
@@ -156,123 +212,158 @@ public final class VoidLibrary implements Listener {
         lantern.setHanging(true);
         return lantern;
     }
-    private static Material wall(boolean pillar, int y) {
-        if (pillar) return Material.DARK_OAK_LOG;
-        if (y <= 66) return Material.BOOKSHELF;
-        return y <= 68 ? Material.GLASS : Material.DARK_OAK_PLANKS;
-    }
-    private void corridorsUpTo(World world, int max) {
-        Map<Integer, String> rooms = roomTables();
-        for (int r = 0; r <= max; r++) corridor(world, r, rooms);
-        int end = (max + 1) * 32;
-        cap(world, end);
-        sign(world, end - 1, 66, -3, BlockFace.WEST, DyeColor.WHITE, "End of shelves", "", "New tables", "appear here");
-    }
-    private void cap(World world, int x) {
-        for (int z = -6; z <= 0; z++) {
-            set(world, x, 64, z, Material.POLISHED_DEEPSLATE);
-            set(world, x, 70, z, Material.DARK_OAK_PLANKS);
-            for (int y = 65; y <= 69; y++) set(world, x, y, z, wall(z == -6 || z == 0 || z == -3 && y >= 67, y));
-        }
-    }
-    private void corridor(World world, int room, Map<Integer, String> rooms) {
-        int ox = room * 32;
-        boolean door = rooms.containsKey(room);
-        for (int x = ox; x < ox + 32; x++) {
-            int rel = x - ox;
-            boolean pillar = Math.floorMod(x, 8) == 0;
-            for (int z = -6; z <= 0; z++) {
-                set(world, x, 64, z, z == -6 || z == 0 ? Material.POLISHED_DEEPSLATE : z >= -4 && z <= -2 ? Material.DARK_OAK_PLANKS : Material.SPRUCE_PLANKS);
-                set(world, x, 70, z, z == -3 && pillar ? Material.SHROOMLIGHT : Material.DARK_OAK_PLANKS);
-                for (int y = 65; y <= 69; y++) {
-                    Material type;
-                    if (z == -6) type = wall(pillar, y);
-                    else if (z == 0) {
-                        if (door && rel >= 13 && rel <= 17 && y <= 67) type = Material.AIR;
-                        else if (door && (rel == 12 || rel == 18)) type = Material.DARK_OAK_LOG;
-                        else type = wall(pillar && !(door && rel >= 13 && rel <= 17), y);
-                    } else type = y == 65 && z >= -4 && z <= -2 ? Material.RED_CARPET : Material.AIR;
-                    set(world, x, y, z, type);
-                }
-            }
-            if (Math.floorMod(x, 8) == 4) set(world, x, 69, -3, hangingLantern());
-            if (Math.floorMod(x, 16) == 8) { set(world, x, 65, -5, Material.POTTED_AZALEA_BUSH); set(world, x, 65, -1, Material.POTTED_FERN); }
-        }
-        if (door) {
-            String[] label = label(room, rooms.get(room));
-            sign(world, ox + 11, 66, -1, BlockFace.NORTH, DyeColor.YELLOW, label);
-            sign(world, ox + 19, 66, -1, BlockFace.NORTH, DyeColor.YELLOW, label);
-        }
-        if (room == 0) {
-            cap(world, -1);
-            sign(world, 0, 66, -3, BlockFace.EAST, DyeColor.YELLOW, "MinecraftDB", "VOID LIBRARY", "", "Tables ->");
-            set(world, 0, 65, -5, Material.POTTED_AZALEA_BUSH);
-            set(world, 0, 65, -1, Material.POTTED_AZALEA_BUSH);
-        }
-    }
     private static String[] label(int room, String table) {
         return new String[] {"TABLE " + (room + 1), table.substring(0, Math.min(15, table.length())), table.length() > 15 ? table.substring(15) : "", "64 barrels"};
+    }
+    private void halls(World world) {
+        Map<Integer, String> rooms = roomTables();
+        int top = rooms.isEmpty() ? 0 : level(Collections.max(rooms.keySet()));
+        for (int level = 0; level <= top; level++) hall(world, level, level < top, rooms);
+    }
+    private void hall(World world, int level, boolean above, Map<Integer, String> rooms) {
+        int y0 = base(level);
+        for (int dx = -HALL; dx <= HALL; dx++) for (int dz = -HALL; dz <= HALL; dz++) {
+            int x = CX + dx, z = CZ + dz;
+            boolean ring = Math.abs(dx) == HALL || Math.abs(dz) == HALL;
+            boolean light = !ring && Math.floorMod(dx, 8) == 4 && Math.floorMod(dz, 8) == 4;
+            Material slab = ring ? Material.POLISHED_DEEPSLATE : light ? Material.SHROOMLIGHT : Math.abs(dx) <= 4 && Math.abs(dz) <= 4 ? Material.SPRUCE_PLANKS : Material.DARK_OAK_PLANKS;
+            if (level == 0) set(world, x, y0, z, slab);
+            set(world, x, y0 + LEVEL_HEIGHT, z, above && dx == 0 && dz == 2 ? Material.AIR : slab);
+            for (int off = 1; off < LEVEL_HEIGHT; off++) {
+                if (ring) { set(world, x, y0 + off, z, hallWall(level, dx, dz, off, rooms)); continue; }
+                set(world, x, y0 + off, z, hallInside(level, dx, dz, off, above, rooms));
+            }
+        }
+        if (above) for (int off = 1; off <= LEVEL_HEIGHT; off++) set(world, CX, y0 + off, CZ + 2, facing(Material.LADDER, BlockFace.SOUTH));
+        String floor = "Floor " + (level + 1);
+        sign(world, CX, y0 + 3, CZ - 2, BlockFace.NORTH, DyeColor.YELLOW, "MinecraftDB", "VOID LIBRARY", "", floor);
+        sign(world, CX + 2, y0 + 3, CZ, BlockFace.EAST, DyeColor.YELLOW, "MinecraftDB", "VOID LIBRARY", "", floor);
+        sign(world, CX - 2, y0 + 3, CZ, BlockFace.WEST, DyeColor.YELLOW, "MinecraftDB", "VOID LIBRARY", "", floor);
+        if (!above) sign(world, CX, y0 + 3, CZ + 2, BlockFace.SOUTH, DyeColor.YELLOW, "MinecraftDB", "VOID LIBRARY", "", floor);
+        for (int side = 0; side < 4; side++) for (int k = 0; k < PER_SIDE; k++) {
+            int room = level * PER_LEVEL + side * PER_SIDE + k;
+            if (!rooms.containsKey(room)) continue;
+            String[] text = label(room, rooms.get(room));
+            for (int u : new int[] {6, 9}) {
+                int[] p = xz(side, roomA(room, u), HALL - 1);
+                sign(world, p[0], y0 + 2, p[1], inward(side), DyeColor.YELLOW, text);
+            }
+        }
+    }
+    private static int[] sideOf(int dx, int dz) {
+        if (dz == -HALL) return new int[] {0, dx};
+        if (dx == HALL) return new int[] {1, dz};
+        if (dz == HALL) return new int[] {2, -dx};
+        return new int[] {3, -dz};
+    }
+    private static BlockData hallWall(int level, int dx, int dz, int off, Map<Integer, String> rooms) {
+        if (Math.abs(dx) == HALL && Math.abs(dz) == HALL) return Material.DARK_OAK_LOG.createBlockData();
+        int[] sa = sideOf(dx, dz);
+        int a = sa[1];
+        if (a == -24 || a == -8 || a == 8 || a == 24) return Material.DARK_OAK_LOG.createBlockData();
+        if (a >= -24 && a <= 23) {
+            int k = (a + 24) / ROOM, u = a + 24 - ROOM * k;
+            boolean exists = rooms.containsKey(level * PER_LEVEL + sa[0] * PER_SIDE + k);
+            if (exists && (u == 7 || u == 8) && off <= 3) return Material.AIR.createBlockData();
+            if (exists && (u == 6 || u == 9) && off <= 4) return Material.STRIPPED_DARK_OAK_LOG.createBlockData();
+            if (exists && (u == 7 || u == 8) && off == 4) return Material.DARK_OAK_PLANKS.createBlockData();
+        }
+        if (off <= 4) return Material.BOOKSHELF.createBlockData();
+        if (off == 5 || off >= 10) return Material.DARK_OAK_PLANKS.createBlockData();
+        return Material.GLASS.createBlockData();
+    }
+    private static BlockData hallInside(int level, int dx, int dz, int off, boolean above, Map<Integer, String> rooms) {
+        int ax = Math.abs(dx), az = Math.abs(dz);
+        if (ax <= 1 && az <= 1) return (ax == 1 && az == 1 ? Material.DARK_OAK_LOG : Material.BOOKSHELF).createBlockData();
+        if (off == 1) {
+            if (ax == 2 && az == 2) return Material.LANTERN.createBlockData();
+            if (ax == 23 && az == 23) return Material.POTTED_AZALEA_BUSH.createBlockData();
+            if (ax <= 2 && az <= 2 && !(dx == 0 && dz == 2 && (above || level > 0))) return Material.RED_CARPET.createBlockData();
+            if (carpet(level, dx, dz, rooms)) return Material.RED_CARPET.createBlockData();
+        }
+        if (off == LEVEL_HEIGHT - 1 && (dx == -16 || dx == 0 || dx == 16) && (dz == -16 || dz == 0 || dz == 16) && !(dx == 0 && dz == 0)) return hangingLantern();
+        return Material.AIR.createBlockData();
+    }
+    /** Short red runners from every existing door towards the centre. */
+    private static boolean carpet(int level, int dx, int dz, Map<Integer, String> rooms) {
+        for (int side = 0; side < 4; side++) for (int k = 0; k < PER_SIDE; k++) {
+            if (!rooms.containsKey(level * PER_LEVEL + side * PER_SIDE + k)) continue;
+            for (int u = 7; u <= 8; u++) for (int d = HALL - 4; d < HALL; d++) {
+                int[] p = xz(side, -24 + ROOM * k + u, d);
+                if (p[0] - CX == dx && p[1] - CZ == dz) return true;
+            }
+        }
+        return false;
     }
     private void buildRoom(World world, int room, String table) {
         if (!built.add(room)) return;
         roomBody(world, room, table);
-        corridorsUpTo(world, Math.max(room, maxRoom(roomTables())));
+        halls(world);
     }
     private void roomBody(World world, int room, String table) {
-        int ox = room * 32;
-        for (int rx = 0; rx < 32; rx++) for (int z = 1; z <= 28; z++) {
-            int x = ox + rx;
-            boolean wallX = rx == 0 || rx == 31, wallZ = z == 28, isWall = wallX || wallZ;
-            boolean border = rx == 1 || rx == 30 || z == 1 || z == 27;
-            set(world, x, 64, z, !isWall && border ? Material.SPRUCE_PLANKS : Material.DARK_OAK_PLANKS);
-            set(world, x, 70, z, !isWall && z % 3 == 2 && rx % 6 == 1 ? Material.SHROOMLIGHT : Material.DARK_OAK_PLANKS);
-            for (int y = 65; y <= 69; y++) {
-                if (isWall) { set(world, x, y, z, wall((wallX && wallZ) || (wallZ ? rx : z) % 4 == 0, y)); continue; }
-                BlockData data = interior(rx, y, z);
-                if (data != null) set(world, x, y, z, data);
+        int side = side(room);
+        Set<Long> slots = new HashSet<>();
+        for (int[] c : COLUMNS) slots.add((long) c[0] << 8 | c[1]);
+        for (int u = 0; u < ROOM; u++) for (int v = 1; v < ROOM; v++) {
+            boolean wall = u == 0 || u == ROOM - 1 || v == ROOM - 1;
+            boolean rim = u == 1 || u == ROOM - 2 || v == ROOM - 2 || v == 1;
+            set(at(world, room, u, v, 0), (!wall && rim ? Material.SPRUCE_PLANKS : Material.DARK_OAK_PLANKS).createBlockData());
+            boolean light = (u == 5 || u == 10) && (v == 5 || v == 10);
+            set(at(world, room, u, v, 6), (light ? Material.SHROOMLIGHT : Material.DARK_OAK_PLANKS).createBlockData());
+            for (int off = 1; off <= 5; off++) {
+                Block block = at(world, room, u, v, off);
+                if (wall) {
+                    boolean pillar = (u == 0 || u == ROOM - 1) && (v == ROOM - 1 || v % 5 == 0) || v == ROOM - 1 && u % 5 == 0;
+                    set(block, (pillar ? Material.DARK_OAK_LOG : off >= 3 && off <= 4 && v != ROOM - 1 ? Material.GLASS : Material.DARK_OAK_PLANKS).createBlockData());
+                    continue;
+                }
+                if (slots.contains((long) u << 8 | v)) {
+                    if (off <= 2) {
+                        if (block.getType().isAir()) set(block, PLACEHOLDER.createBlockData());
+                        continue;
+                    }
+                    set(block, (off <= 4 ? Material.BOOKSHELF : Material.AIR).createBlockData());
+                    continue;
+                }
+                set(block, roomInside(side, u, v, off));
             }
         }
-        for (int z : new int[] {6, 13, 20}) {
-            set(world, ox + 29, 65, z, Material.DARK_OAK_FENCE);
-            set(world, ox + 29, 66, z, Material.DARK_OAK_PRESSURE_PLATE);
-            set(world, ox + 28, 65, z, facing(Material.DARK_OAK_STAIRS, BlockFace.WEST));
-            set(world, ox + 30, 65, z, facing(Material.DARK_OAK_STAIRS, BlockFace.EAST));
+        String[] text = label(room, table);
+        for (int u : new int[] {6, 9}) {
+            Block s = at(world, room, u, 1, 3);
+            sign(world, s.getX(), s.getY(), s.getZ(), inward(side).getOppositeFace(), DyeColor.YELLOW, text);
         }
-        set(world, ox + 29, 65, 25, facing(Material.LECTERN, BlockFace.NORTH));
-        set(world, ox + 30, 65, 2, Material.POTTED_FERN);
-        set(world, ox + 27, 65, 2, Material.POTTED_AZALEA_BUSH);
-        set(world, ox + 30, 65, 26, Material.POTTED_AZALEA_BUSH);
-        for (int row = 0; row < 8; row++) {
-            int z = 3 + row * 3;
-            sign(world, ox + 2, 66, z, BlockFace.WEST, DyeColor.WHITE, "Shelf " + (char) ('A' + row), "", "Barrels", (row * 8 + 1) + " - " + (row * 8 + 8));
+        for (int c = 0; c < COLUMNS.length; c += 4) {
+            int[] col = COLUMNS[c];
+            int du = col[0] == 1 ? 1 : col[0] == 14 ? -1 : 0, dv = col[1] == 14 ? -1 : 0;
+            Block s = at(world, room, col[0] + du, col[1] + dv, 3);
+            BlockFace face = col[0] == 1 ? along(side) : col[0] == 14 ? along(side).getOppositeFace() : inward(side);
+            sign(world, s.getX(), s.getY(), s.getZ(), face, DyeColor.WHITE, "Barrels", (c * 2 + 1) + " - " + (c * 2 + 8));
         }
-        String[] label = label(room, table);
-        sign(world, ox + 12, 66, 1, BlockFace.SOUTH, DyeColor.YELLOW, label);
-        sign(world, ox + 14, 66, 27, BlockFace.NORTH, DyeColor.YELLOW, label);
     }
-    /** Interior block for a room-relative position, or null to leave the slot alone. */
-    private static BlockData interior(int rx, int y, int z) {
-        boolean shelfRow = z >= 3 && z <= 24 && z % 3 == 0 && rx >= 3 && rx <= 24;
-        if (shelfRow) {
-            if (y == 65) return rx % 3 == 0 ? null : Material.BOOKSHELF.createBlockData();
-            if (y == 66) return Material.BOOKSHELF.createBlockData();
-            if (y == 67) return Material.DARK_OAK_SLAB.createBlockData();
-            if (y == 68 && (rx == 7 || rx == 20)) return Material.LANTERN.createBlockData();
-            return Material.AIR.createBlockData();
+    private static BlockData roomInside(int side, int u, int v, int off) {
+        boolean corner = (u == 1 || u == ROOM - 2) && (v == ROOM - 2 || v == ROOM - 3);
+        if (corner) return (off <= 4 ? Material.BOOKSHELF : Material.AIR).createBlockData();
+        if (off == 1) {
+            if ((u == 1 || u == ROOM - 2) && v == 1) return Material.POTTED_FERN.createBlockData();
+            if (u == 7 && v == 8) return facing(Material.LECTERN, inward(side));
+            if (u == 8 && v == 8) return Material.DARK_OAK_FENCE.createBlockData();
+            if (u >= 5 && u <= 10 && v >= 5 && v <= 11) return Material.RED_CARPET.createBlockData();
         }
-        if (y == 65 && (rx <= 2 || (rx >= 13 && rx <= 17 && z <= 2))) return Material.RED_CARPET.createBlockData();
-        if (y == 69 && z % 3 == 2 && rx % 6 == 4) return hangingLantern();
+        if (off == 2 && u == 8 && v == 8) return Material.DARK_OAK_PRESSURE_PLATE.createBlockData();
+        if (off == 5 && (u == 7 || u == 8) && (v == 3 || v == 12)) return hangingLantern();
         return Material.AIR.createBlockData();
     }
     private void sign(World world, int x, int y, int z, BlockFace face, DyeColor color, String... lines) {
-        set(world, x, y, z, facing(Material.DARK_OAK_WALL_SIGN, face));
         Block block = world.getBlockAt(x, y, z);
+        if (container(block.getType())) return;
+        set(block, facing(Material.DARK_OAK_WALL_SIGN, face));
         if (block.getState() instanceof Sign sign) {
             if (changes != null) changes.add(block.getState());
-            SignSide side = sign.getSide(Side.FRONT);
-            for (int i = 0; i < 4; i++) side.setLine(i, i < lines.length ? lines[i] : "");
-            side.setColor(color);
-            side.setGlowingText(true);
+            SignSide front = sign.getSide(Side.FRONT);
+            for (int i = 0; i < 4; i++) front.setLine(i, i < lines.length ? lines[i] : "");
+            front.setColor(color);
+            front.setGlowingText(true);
             sign.setWaxed(true);
             sign.update(true, false);
         }

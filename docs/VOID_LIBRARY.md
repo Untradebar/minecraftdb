@@ -1,6 +1,8 @@
 # Void Library
 
-MinecraftDB's optional library world is a walkable building in an otherwise empty world. Tables get numbered rooms with signs, paths, lighting and ordered barrel positions. Each room supports up to 64 barrels. There is no terrain generation, mob spawning or changing weather in the library.
+MinecraftDB's optional library world is a walkable building in an otherwise empty world. You spawn in a central entrance hall. Twelve table rooms sit around it, three per side, each behind a labelled door. Inside a room the barrels sit in wall shelves (64 per table, two high), and free slots show a bookshelf until a barrel is needed. More than twelve tables add another floor above, reached by a ladder on the centre pillar (up to 240 tables). There is no terrain generation, mob spawning or changing weather in the library.
+
+Upgrading from the 0.5 row layout: run `/mcdb migrate-library apply` (moves every table with exact item, value and version verification), then `/mcdb library clear-old apply` to remove the old corridor. `/mcdb library rebuild` reapplies the decoration without touching barrels.
 
 ## Migration
 

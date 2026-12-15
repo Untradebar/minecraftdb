@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- New hub layout: a central entrance hall per floor with twelve table rooms around it (three per side). Every door has a glowing label. Floors stack with a ladder when more than twelve tables exist (max 240).
+- Barrels sit in wall shelves inside each room. Free slots show a bookshelf until a barrel is needed.
+- `/mcdb migrate-library apply` now also moves tables from the old row layout, with exact item, value and version verification.
+- `/mcdb library clear-old [apply]` removes the retired row layout once nothing active is left there.
+
 ## 0.5.1
 
 - Redesigned void library: dark oak bookshelf rows around the barrels, glowing signs per shelf, lanterns and shroomlights, red carpets, reading corners and a closed lobby corridor without fence gates.

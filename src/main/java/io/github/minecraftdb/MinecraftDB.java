@@ -529,7 +529,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             List<Inventory> inventories = validatedInventories(table);
             for (Block block : barrels(table)) if (!sources.add(id(block)))
                 throw new IllegalStateException("A barrel belongs to multiple tables. Migration refused.");
-            if (libraryTable(table)) continue;
+            if (libraryTable(table) && library.onLayout(table, barrels(table))) continue;
             if (inventories.size() > VoidLibrary.CAPACITY)
                 throw new IllegalStateException("Table " + table + " exceeds the 64-barrel library limit.");
             List<ItemStack[]> copies = new ArrayList<>();
@@ -601,6 +601,43 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             rebuildProtection();
             throw new IllegalStateException("Migration failed. Original barrels untouched. " + failure.getMessage(), failure);
         }
+    }
+
+    /** Removes the pre-0.6 row layout. Refuses while any active table still has a barrel there. */
+    private String clearOldLibrary(boolean apply) throws java.io.IOException {
+        if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("Cleanup requires the server thread.");
+        World world = Bukkit.getWorld(VoidLibrary.WORLD);
+        if (world == null) return "No library world loaded.";
+        int maxRoom = 0;
+        var rooms = getConfig().getConfigurationSection("library.table-rooms");
+        if (rooms != null) for (String t : rooms.getKeys(false)) maxRoom = Math.max(maxRoom, rooms.getInt(t));
+        int[] b = VoidLibrary.legacyBounds(maxRoom);
+        for (String table : tableNames()) for (Block block : barrels(table))
+            if (block.getWorld().equals(world) && block.getX() >= b[0] && block.getX() <= b[1] && block.getZ() >= b[2] && block.getZ() <= b[3] && block.getY() >= b[4] && block.getY() <= b[5])
+                throw new IllegalStateException("Table " + table + " still uses the old layout. Run /mcdb migrate-library apply first.");
+        Set<String> retired = new LinkedHashSet<>(getConfig().getStringList("library.retired-barrels"));
+        List<Block> blocks = new ArrayList<>();
+        Set<String> cleared = new HashSet<>();
+        for (int x = b[0]; x <= b[1]; x++) for (int z = b[2]; z <= b[3]; z++) for (int y = b[4]; y <= b[5]; y++) {
+            Block block = world.getBlockAt(x, y, z);
+            if (block.getType().isAir()) continue;
+            if (block.getState() instanceof org.bukkit.block.Container) {
+                if (block.getType() != Material.BARREL || !retired.contains(id(block)))
+                    throw new IllegalStateException("Unknown container at " + x + " " + y + " " + z + ". Nothing removed.");
+                cleared.add(id(block));
+            }
+            blocks.add(block);
+        }
+        if (!apply) return "Preview: " + blocks.size() + " old library blocks, " + cleared.size() + " retired barrels (copies already verified in the new layout). No writes.";
+        for (Block block : blocks) {
+            if (block.getState() instanceof Barrel barrel) barrel.getInventory().clear();
+            block.setType(Material.AIR, false);
+        }
+        retired.removeAll(cleared);
+        getConfig().set("library.retired-barrels", new ArrayList<>(retired));
+        saveConfig();
+        rebuildProtection();
+        return "Removed " + blocks.size() + " old library blocks including " + cleared.size() + " retired barrels.";
     }
 
     private void saveConfigAtomically(java.nio.file.Path config) throws java.io.IOException {
@@ -707,6 +744,11 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         try {
             switch (args[0].toLowerCase(Locale.ROOT)) {
                 case "library" -> {
+                    if (args.length >= 2 && args[1].equalsIgnoreCase("clear-old")) {
+                        if (args.length > 3 || (args.length == 3 && !args[2].equalsIgnoreCase("apply"))) throw new IllegalArgumentException("Usage: /mcdb library clear-old [apply]");
+                        sender.sendMessage(clearOldLibrary(args.length == 3));
+                        return true;
+                    }
                     if (args.length == 2 && args[1].equalsIgnoreCase("rebuild")) {
                         sender.sendMessage("Library decoration rebuilt for " + library.rebuild() + " room(s). Barrels untouched.");
                         return true;
@@ -830,6 +872,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default)");
+        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb library clear-old [apply] (remove the retired row layout after migration)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default)");
     }
 }
