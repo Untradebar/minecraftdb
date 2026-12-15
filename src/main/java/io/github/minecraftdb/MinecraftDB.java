@@ -298,6 +298,15 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             public List<String> tables() { return tableNames(); }
             public int createTable(String table) { MinecraftDB.this.createTable(table); return 1; }
             public List<String> keys(String table) { return MinecraftDB.this.keys(table); }
+            public List<RestApi.Record> records(String table) {
+                List<RestApi.Record> out = new ArrayList<>();
+                for (Inventory inv : inventories(table)) for (ItemStack item : inv.getContents()) {
+                    BookMeta meta = record(item);
+                    if (meta != null) out.add(new RestApi.Record(meta.getTitle(), BookCodec.decode(meta.getPages()), version(meta)));
+                }
+                out.sort(Comparator.comparing(RestApi.Record::key));
+                return out;
+            }
             public RestApi.Record get(String table, String key) { return MinecraftDB.this.get(table, key); }
             public RestApi.Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch) { return MinecraftDB.this.put(table, key, value, ifMatch, ifNoneMatch); }
             public void delete(String table, String key, Long ifMatch) { MinecraftDB.this.delete(table, key, ifMatch); }
@@ -405,6 +414,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB 0.3.1\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)");
+        sender.sendMessage("MinecraftDB 0.3.2\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)");
     }
 }

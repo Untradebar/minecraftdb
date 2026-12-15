@@ -31,6 +31,7 @@ public final class RestApiTest {
             public List<String> tables() { return List.copyOf(tables); }
             public int createTable(String t) { if(!tables.add(t)) throw new RestApi.ApiException(409,"table_exists","Exists."); return 1; }
             public List<String> keys(String t) { table(t); return records.keySet().stream().sorted().toList(); }
+            public List<RestApi.Record> records(String t) { table(t); return records.values().stream().sorted(Comparator.comparing(RestApi.Record::key)).toList(); }
             public RestApi.Record get(String t,String k) { table(t); if(!records.containsKey(k)) throw new RestApi.ApiException(404,"record_not_found","Missing record."); return records.get(k); }
             public RestApi.Record put(String t,String k,String v,Long ifMatch,boolean ifNoneMatch) {
                 table(t);
@@ -76,6 +77,26 @@ public final class RestApiTest {
             check(request("PUT","/api/v1/tables/test/records/nope","{\"value\":\"3\"}",true,"If-Match","*").statusCode()==412,"If-Match star needs record");
             check(request("DELETE",c,null,true,"If-Match","\"1\"").statusCode()==412,"stale delete rejected");
             check(request("DELETE",c,null,true,"If-Match","\"2\"").statusCode()==204,"versioned delete");
+            // search
+            request("PUT","/api/v1/tables/test/records/kunde_1","{\"value\":\"{\\\"name\\\":\\\"Ada\\\",\\\"adresse\\\":{\\\"stadt\\\":\\\"Berlin\\\"}}\"}",true);
+            request("PUT","/api/v1/tables/test/records/kunde_2","{\"value\":\"{\\\"name\\\":\\\"Bob\\\",\\\"adresse\\\":{\\\"stadt\\\":\\\"Hamburg\\\"}}\"}",true);
+            request("PUT","/api/v1/tables/test/records/notiz","{\"value\":\"Ada war hier, kein JSON\"}",true);
+            String s="/api/v1/tables/test/search";
+            var r1=request("GET",s+"?prefix=kunde_",null,true);
+            check(r1.statusCode()==200 && r1.body().contains("\"total\":2"),"prefix search");
+            check(request("GET",s+"?q=ada",null,true).body().contains("\"total\":2"),"case-insensitive text search");
+            var r3=request("GET",s+"?field=adresse.stadt&equals=berlin",null,true);
+            check(r3.body().contains("kunde_1") && !r3.body().contains("kunde_2") && r3.body().contains("\"total\":1"),"nested json field search");
+            check(request("GET",s+"?prefix=kunde_&q=Hamburg",null,true).body().contains("\"total\":1"),"combined filters");
+            var r5=request("GET",s+"?prefix=kunde_&limit=1",null,true);
+            check(r5.body().contains("\"count\":1") && r5.body().contains("\"total\":2"),"limit");
+            check(request("GET",s+"?q=Gr%C3%BC%C3%9Fe",null,true).statusCode()==200,"url-encoded unicode query");
+            check(request("GET",s+"?field=name",null,true).statusCode()==400,"field without equals");
+            check(request("GET",s+"?limit=0",null,true).statusCode()==400,"bad limit");
+            check(request("GET",s+"?foo=1",null,true).statusCode()==400,"unknown parameter");
+            check(request("GET","/api/v1/tables/missing/search?q=x",null,true).statusCode()==404,"search missing table");
+            check(request("POST",s,null,true).statusCode()==405,"search only GET");
+            for(String k:List.of("kunde_1","kunde_2","notiz")) request("DELETE","/api/v1/tables/test/records/"+k,null,true);
             check(request("POST",path,"{}",true).statusCode()==405,"wrong method");
             for(String invalid:List.of("[]","{broken","{\"value\":12}","{\"value\":null}","{\"value\":{}}","{\"value\":\"x\",\"extra\":true}","{\"value\":\""+"a".repeat(16001)+"\"}"))
                 check(request("PUT",path,invalid,true).statusCode()==400,"invalid body rejected");
@@ -89,6 +110,6 @@ public final class RestApiTest {
             var response=request("GET","/api/v1/tables",null,true);
             check(response.statusCode()==503 && response.body().contains("unavailable"),"unavailable maps to 503");
         }
-        System.out.println("RestApi: all "+checks+" checks passed (real HTTP, authentication, CRUD, table creation, ETag concurrency, Unicode, limits, thread confinement, failure mapping).");
+        System.out.println("RestApi: all "+checks+" checks passed (real HTTP, authentication, CRUD, table creation, ETag concurrency, search, Unicode, limits, thread confinement, failure mapping).");
     }
 }

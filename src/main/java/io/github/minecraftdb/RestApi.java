@@ -16,6 +16,8 @@ public final class RestApi implements AutoCloseable {
         List<String> tables();
         int createTable(String table);
         List<String> keys(String table);
+        /** All records of a table, for search. Called on the world thread. */
+        List<Record> records(String table);
         Record get(String table, String key);
         /** ifMatch: null unconditional, -1 must exist, n must equal current version. */
         Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch);
@@ -67,6 +69,22 @@ public final class RestApi implements AutoCloseable {
                 String t=name(p[4]);
                 dispatcher.call(() -> db.createTable(t));
                 respond(x,201,Map.of("table",t));
+                return;
+            }
+            if (p.length==6 && p[1].equals("api") && p[2].equals("v1") && p[3].equals("tables") && p[5].equals("search")) {
+                require(method,"GET",x);
+                String t=name(p[4]);
+                Map<String,String> q=query(x.getRequestURI().getRawQuery());
+                Search s=Search.of(q);
+                @SuppressWarnings("unchecked")
+                List<Record> all=(List<Record>)dispatcher.call(() -> db.records(t));
+                List<Map<String,Object>> hits=new ArrayList<>();
+                int total=0;
+                for (Record r:all) if (s.matches(r)) {
+                    total++;
+                    if (hits.size()<s.limit) hits.add(Map.of("key",r.key(),"value",r.value(),"version",r.version()));
+                }
+                respond(x,200,Map.of("results",hits,"count",hits.size(),"total",total));
                 return;
             }
             if (p.length<6 || !p[1].equals("api") || !p[2].equals("v1") || !p[3].equals("tables") || !p[5].equals("records") || p.length>7)
@@ -123,6 +141,48 @@ public final class RestApi implements AutoCloseable {
         if (h==null) return false;
         if (h.trim().equals("*")) return true;
         throw new ApiException(400,"invalid_precondition","If-None-Match only supports *.");
+    }
+    /** Search filter: every given condition must match. */
+    public static final class Search {
+        final String prefix, q, field, equals; final int limit;
+        Search(String prefix,String q,String field,String equals,int limit) { this.prefix=prefix; this.q=q; this.field=field; this.equals=equals; this.limit=limit; }
+        static Search of(Map<String,String> m) {
+            for (String k:m.keySet()) if (!Set.of("prefix","q","field","equals","limit").contains(k))
+                throw new ApiException(400,"invalid_query","Unknown search parameter: "+k+". Use prefix, q, field, equals, limit.");
+            if (m.containsKey("field")!=m.containsKey("equals")) throw new ApiException(400,"invalid_query","field and equals must be used together.");
+            int limit=50;
+            if (m.containsKey("limit")) {
+                try { limit=Integer.parseInt(m.get("limit")); } catch (NumberFormatException e) { limit=-1; }
+                if (limit<1 || limit>500) throw new ApiException(400,"invalid_query","limit must be 1-500.");
+            }
+            return new Search(m.get("prefix"),m.get("q"),m.get("field"),m.get("equals"),limit);
+        }
+        boolean matches(Record r) {
+            if (prefix!=null && !r.key().startsWith(prefix)) return false;
+            if (q!=null && !r.value().toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT))) return false;
+            if (field!=null) {
+                JsonElement cur;
+                try { cur=JsonParser.parseString(r.value()); } catch (RuntimeException e) { return false; }
+                for (String part:field.split("\\.")) {
+                    if (cur==null || !cur.isJsonObject()) return false;
+                    cur=cur.getAsJsonObject().get(part);
+                }
+                if (cur==null || !cur.isJsonPrimitive()) return false;
+                return cur.getAsString().equalsIgnoreCase(equals);
+            }
+            return true;
+        }
+    }
+    private static Map<String,String> query(String raw) {
+        Map<String,String> m=new LinkedHashMap<>();
+        if (raw==null || raw.isEmpty()) return m;
+        if (raw.length()>2048) throw new ApiException(400,"invalid_query","Query too long.");
+        for (String part:raw.split("&")) {
+            if (part.isEmpty()) continue;
+            String[] kv=part.split("=",2);
+            m.put(URLDecoder.decode(kv[0],StandardCharsets.UTF_8),kv.length>1?URLDecoder.decode(kv[1],StandardCharsets.UTF_8):"");
+        }
+        return m;
     }
     private static String name(String raw) {
         try { return BookCodec.name(URLDecoder.decode(raw,StandardCharsets.UTF_8)); }
