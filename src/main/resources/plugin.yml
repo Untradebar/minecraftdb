@@ -1,0 +1,14 @@
+name: MinecraftDB
+version: '0.1.0'
+main: io.github.minecraftdb.MinecraftDB
+api-version: '1.21.11'
+description: A tiny book-backed database for a private Minecraft world.
+commands:
+  mcdb:
+    description: Manage book-backed tables
+    usage: /mcdb help
+    permission: minecraftdb.admin
+permissions:
+  minecraftdb.admin:
+    description: Manage MinecraftDB tables and records
+    default: op
