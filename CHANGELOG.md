@@ -1,11 +1,14 @@
 # Changelog
 
-## 0.1.0 — prototype
-- Command-based book-backed key-value store, one barrel per table.
-- Plain-text page codec, standalone tests, Maven config and build workflow.
-- Full Paper build and integration not yet verified.
+## 0.2.0
 
-## Handoff documentation — 2026-12-14
-- Preserved original implementation and build configuration.
-- Added Claude Code instructions, handoff, roadmap, acceptance plan and starter prompt.
-- Reran standalone codec tests successfully. No new runtime features and no version bump.
+- Optional loopback REST API with generated bearer key, JSON errors and bounded HTTP workers.
+- GET tables/keys/records, PUT string values, DELETE records, authenticated listener health.
+- All world operations dispatched to the Minecraft main thread with bounded wait.
+- Explicit input/body/book capacity limits, owner-only configuration permissions where supported.
+- Real HTTP integration tests for CRUD, authentication, Unicode, capacity, errors and thread confinement.
+- API reference with curl/Python examples and honest durability/security limitations.
+
+## 0.1.0
+
+- Initial barrel tables, book records, command CRUD and codec tests.

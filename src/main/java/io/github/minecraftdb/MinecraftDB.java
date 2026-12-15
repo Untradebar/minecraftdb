@@ -21,13 +21,92 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 public final class MinecraftDB extends JavaPlugin {
     private static final String AUTHOR = "MinecraftDB";
+    private RestApi rest;
+    private volatile boolean stopping;
+
 
     @Override public void onEnable() {
         // Only table locations are stored in the plugin configuration.
         getConfig().addDefault("tables", new java.util.LinkedHashMap<String,Object>());
         getConfig().options().copyDefaults(true);
         saveConfig();
+        getConfig().addDefault("rest.enabled", false);
+        getConfig().addDefault("rest.host", "127.0.0.1");
+        getConfig().addDefault("rest.port", 8765);
+        getConfig().addDefault("rest.api-key", "");
+        if (getConfig().getString("rest.api-key", "").isBlank()) {
+            byte[] secret = new byte[32];
+            new java.security.SecureRandom().nextBytes(secret);
+            getConfig().set("rest.api-key", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(secret));
+        }
+        saveConfig();
+        // The configuration contains a credential. Restrict its file permissions where supported.
+        try { java.nio.file.Files.setPosixFilePermissions(new java.io.File(getDataFolder(), "config.yml").toPath(),
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")); }
+        catch (java.io.IOException | UnsupportedOperationException e) { getLogger().warning("Protect config.yml: it contains the REST API key."); }
+        if (getConfig().getBoolean("rest.enabled")) {
+            try {
+                rest = new RestApi(getConfig().getString("rest.host"), getConfig().getInt("rest.port"),
+                        getConfig().getString("rest.api-key"), database(), this::dispatch);
+                rest.start();
+                getLogger().info("REST API listening on " + getConfig().getString("rest.host") + ":" + rest.port());
+            } catch (Exception e) {
+                getLogger().severe("REST API could not start: " + e.getClass().getSimpleName());
+                getServer().getPluginManager().disablePlugin(this);
+                return;
+            }
+        }
         getLogger().info("MinecraftDB enabled. Use /mcdb help.");
+    }
+
+    @Override public void onDisable() {
+        stopping = true;
+        if (rest != null) rest.close();
+    }
+
+    private Object dispatch(java.util.concurrent.Callable<Object> operation) throws Exception {
+        if (stopping || !isEnabled()) throw new RestApi.ApiException(503, "unavailable", "Plugin is stopping.");
+        java.util.concurrent.Future<Object> future = Bukkit.getScheduler().callSyncMethod(this, operation);
+        try { return future.get(5, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (java.util.concurrent.ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException cause) throw cause;
+            throw e;
+        } catch (java.util.concurrent.TimeoutException | InterruptedException e) {
+            future.cancel(false);
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            throw e;
+        }
+    }
+
+    private RestApi.Database database() {
+        return new RestApi.Database() {
+            public List<String> tables() {
+                ConfigurationSection section = getConfig().getConfigurationSection("tables");
+                return section == null ? List.of() : section.getKeys(false).stream().sorted().toList();
+            }
+            public List<String> keys(String table) {
+                Inventory inv = inventory(table);
+                List<String> keys = new ArrayList<>();
+                for (ItemStack item : inv.getContents()) {
+                    BookMeta meta = record(item);
+                    if (meta != null) keys.add(meta.getTitle());
+                }
+                return keys.stream().sorted().toList();
+            }
+            public String get(String table, String key) {
+                Inventory inv = inventory(table);
+                int slot = find(inv, key);
+                if (slot < 0) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
+                return BookCodec.decode(record(inv.getItem(slot)).getPages());
+            }
+            public void put(String table, String key, String value) { MinecraftDB.put(inventory(table), key, value); }
+            public void delete(String table, String key) {
+                Inventory inv = inventory(table);
+                int slot = find(inv, key);
+                if (slot < 0) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
+                inv.setItem(slot, null);
+            }
+        };
     }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
@@ -81,7 +160,7 @@ public final class MinecraftDB extends JavaPlugin {
                 }
                 default -> help(sender);
             }
-        } catch (IllegalArgumentException | IllegalStateException e) {
+        } catch (IllegalArgumentException | IllegalStateException | RestApi.ApiException e) {
             sender.sendMessage("MinecraftDB: " + e.getMessage());
         }
         return true;
@@ -112,11 +191,11 @@ public final class MinecraftDB extends JavaPlugin {
     private Inventory inventory(String table) {
         String path = "tables." + table;
         String id = getConfig().getString(path + ".world");
-        if (id == null) throw new IllegalArgumentException("Unknown table: " + table);
+        if (id == null) throw new RestApi.ApiException(404, "table_not_found", "Unknown table: " + table);
         World world = Bukkit.getWorld(UUID.fromString(id));
-        if (world == null) throw new IllegalStateException("Table world is not loaded.");
+        if (world == null) throw new RestApi.ApiException(409, "world_unavailable", "Table world is not loaded.");
         Block block = world.getBlockAt(getConfig().getInt(path + ".x"), getConfig().getInt(path + ".y"), getConfig().getInt(path + ".z"));
-        if (!(block.getState() instanceof Barrel barrel)) throw new IllegalStateException("Table barrel is missing.");
+        if (!(block.getState() instanceof Barrel barrel)) throw new RestApi.ApiException(409, "barrel_missing", "Table barrel is missing.");
         return barrel.getInventory();
     }
 
@@ -131,7 +210,7 @@ public final class MinecraftDB extends JavaPlugin {
         for (int i = 0; i < inv.getSize(); i++) {
             BookMeta meta = record(inv.getItem(i));
             if (meta != null && key.equals(meta.getTitle())) {
-                if (found >= 0) throw new IllegalStateException("Duplicate record key; inspect barrel manually.");
+                if (found >= 0) throw new RestApi.ApiException(409, "duplicate_key", "Duplicate record key; inspect barrel manually.");
                 found = i;
             }
         }
@@ -141,7 +220,7 @@ public final class MinecraftDB extends JavaPlugin {
     private static void put(Inventory inv, String key, String value) {
         int slot = find(inv, key);
         if (slot < 0) slot = inv.firstEmpty();
-        if (slot < 0) throw new IllegalStateException("Table full (27 slots).");
+        if (slot < 0) throw new RestApi.ApiException(409, "table_full", "Table full (27 slots).");
         ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
         BookMeta meta = (BookMeta) book.getItemMeta();
         if (!meta.setTitle(key)) throw new IllegalArgumentException("Invalid book title.");
@@ -156,6 +235,6 @@ public final class MinecraftDB extends JavaPlugin {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB 0.1.0\n/mcdb create <table> (look at empty barrel)\n/mcdb tables\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>");
+        sender.sendMessage("MinecraftDB 0.2.0\n/mcdb create <table> (look at empty barrel)\n/mcdb tables\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>");
     }
 }

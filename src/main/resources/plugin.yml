@@ -1,8 +1,8 @@
 name: MinecraftDB
-version: '0.1.0'
+version: '0.2.0'
 main: io.github.minecraftdb.MinecraftDB
 api-version: '1.21.11'
-description: A tiny book-backed database for a private Minecraft world.
+description: A book-backed key-value database with an optional authenticated REST API.
 commands:
   mcdb:
     description: Manage book-backed tables

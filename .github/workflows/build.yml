@@ -15,4 +15,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MinecraftDB
-          path: target/minecraftdb-0.1.0.jar
+          path: target/minecraftdb-*.jar

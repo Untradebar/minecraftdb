@@ -1,3 +1,12 @@
 target/
+*.jar
 .idea/
+.vscode/
 *.iml
+.env
+.env.*
+config.yml
+server.properties
+*.pem
+*.ppk
+*_private*
