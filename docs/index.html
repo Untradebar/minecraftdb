@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MinecraftDB · Real books. Real barrels. A surprisingly usable HTTP API.</title>
+<meta name="description" content="An open source Paper plugin that stores key-value data as written books in barrels, with a REST API, a walkable library and a web viewer.">
+<meta property="og:title" content="MinecraftDB">
+<meta property="og:description" content="Your database administrator is a creeper. Real books, real barrels, a surprisingly usable HTTP API.">
+<meta property="og:image" content="https://untradebar.github.io/minecraftdb/images/library-exterior.jpg">
+<link rel="icon" href="images/icon.svg">
+<style>
+  :root { --wood:#5a3a1e; --wood-d:#3b2614; --wood-l:#7a5230; --gold:#f2c94c; --text:#f1eadb; --muted:#b9ab90; --stone:#2b2b2b; --red:#d23a2a; --green:#3fbf5f; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin:0; font-family:"Courier New",ui-monospace,Consolas,monospace; color:var(--text); background:var(--stone);
+    background-image:linear-gradient(45deg,rgba(255,255,255,.03) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.03) 75%),linear-gradient(45deg,rgba(0,0,0,.15) 25%,transparent 25%,transparent 75%,rgba(0,0,0,.15) 75%);
+    background-size:32px 32px,16px 16px; background-position:0 0,8px 8px; line-height:1.55; }
+  a { color:var(--gold); }
+  .wrap { max-width:1100px; margin:0 auto; padding:0 20px; }
+  nav { position:sticky; top:0; z-index:5; background:rgba(27,18,10,.92); border-bottom:4px solid var(--wood-d); }
+  nav .wrap { display:flex; align-items:center; gap:18px; height:56px; }
+  nav .brand { display:flex; align-items:center; gap:10px; font-weight:bold; color:var(--text); text-decoration:none; font-size:1.1rem; text-shadow:2px 2px 0 #000; }
+  nav .brand img { width:32px; height:32px; image-rendering:pixelated; }
+  nav .links { margin-left:auto; display:flex; gap:16px; flex-wrap:wrap; font-size:.9rem; }
+  nav .links a { color:var(--muted); text-decoration:none; } nav .links a:hover { color:var(--gold); }
+  .hero { text-align:center; padding:70px 0 40px; }
+  .hero img.logo { width:128px; height:128px; image-rendering:pixelated; filter:drop-shadow(6px 6px 0 rgba(0,0,0,.5)); }
+  .hero h1 { font-size:clamp(2.2rem,6vw,3.6rem); margin:14px 0 4px; text-shadow:4px 4px 0 #000; letter-spacing:2px; }
+  .hero .tag { color:var(--gold); font-size:1.2rem; text-shadow:2px 2px 0 #000; margin:0; }
+  .hero p.lead { max-width:680px; margin:18px auto 28px; color:var(--muted); }
+  .btn { display:inline-block; cursor:pointer; color:#fff; text-decoration:none; text-shadow:2px 2px 0 #3f3f3f; background:#7d7d7d; padding:12px 20px; margin:6px;
+    box-shadow:inset 0 0 0 2px #000,inset 4px 4px 0 0 #aaa,inset -4px -4px 0 0 #555; font-weight:bold; }
+  .btn:hover { background:#8b93c9; box-shadow:inset 0 0 0 2px #fff,inset 4px 4px 0 0 #b9c0ef,inset -4px -4px 0 0 #59608f; }
+  .btn.green { background:#4c8f3a; box-shadow:inset 0 0 0 2px #000,inset 4px 4px 0 0 #7fc56a,inset -4px -4px 0 0 #2d5a22; }
+  .shot { width:100%; display:block; box-shadow:0 0 0 4px #000, 10px 10px 0 rgba(0,0,0,.45); image-rendering:auto; }
+  .hero .shot { margin-top:40px; }
+  section { padding:50px 0; }
+  h2 { font-size:1.8rem; text-shadow:3px 3px 0 #000; margin:0 0 20px; }
+  h2 .px { color:var(--gold); }
+  .panel { background:var(--wood); background-image:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 2px,transparent 2px 16px);
+    box-shadow:inset 0 0 0 4px var(--wood-d),inset 4px 4px 0 4px var(--wood-l); padding:22px; }
+  .grid3 { display:grid; grid-template-columns:repeat(3,1fr); gap:18px; }
+  .grid2 { display:grid; grid-template-columns:repeat(2,1fr); gap:18px; }
+  .card h3 { margin:0 0 6px; color:var(--gold); text-shadow:2px 2px 0 #000; }
+  .card p { margin:0; color:#e4d9c2; font-size:.95rem; }
+  .card .ico { font-size:1.6rem; }
+  .gallery { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+  .gallery figure { margin:0; }
+  .gallery figcaption { font-size:.8rem; color:var(--muted); margin-top:6px; text-align:center; }
+  pre { background:#000; color:#d8f5c8; padding:16px; overflow:auto; box-shadow:inset 0 0 0 2px #a0a0a0; font-size:.88rem; margin:0; }
+  code { font-family:inherit; }
+  .steps { counter-reset:s; list-style:none; padding:0; margin:0; display:grid; gap:18px; }
+  .steps li { counter-increment:s; }
+  .steps li::before { content:counter(s); display:inline-block; width:30px; height:30px; line-height:30px; text-align:center; background:var(--gold); color:#000; font-weight:bold; margin-right:10px; box-shadow:inset 0 0 0 2px #000; }
+  .flow { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:10px; font-weight:bold; }
+  .flow span.box { background:rgba(0,0,0,.35); padding:10px 14px; box-shadow:inset 0 0 0 2px #1d1208; }
+  .flow span.arrow { color:var(--gold); }
+  ul.limits { columns:2; column-gap:40px; padding-left:18px; color:#e4d9c2; }
+  ul.limits li { break-inside:avoid; margin-bottom:8px; }
+  footer { border-top:4px solid var(--wood-d); background:rgba(27,18,10,.92); padding:28px 0; text-align:center; color:var(--muted); font-size:.85rem; }
+  footer .legal { margin-top:10px; font-size:.78rem; }
+  @media (max-width:820px) { .grid3,.grid2,.gallery { grid-template-columns:1fr; } ul.limits { columns:1; } nav .links { display:none; } }
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+  <a class="brand" href="#"><img src="images/icon.svg" alt="">MinecraftDB</a>
+  <div class="links">
+    <a href="#features">Features</a><a href="#library">Library</a><a href="#dashboard">Dashboard</a><a href="#quickstart">Quick start</a><a href="#limits">Limits</a>
+    <a href="https://github.com/Untradebar/minecraftdb">GitHub</a>
+  </div>
+</div></nav>
+
+<header class="hero"><div class="wrap">
+  <img class="logo" src="images/icon.svg" alt="MinecraftDB icon: a pixel barrel with a red book">
+  <h1>MinecraftDB</h1>
+  <p class="tag">Your database administrator is a creeper.</p>
+  <p class="lead">An open source Paper plugin that stores key-value data as <strong>real written books</strong> inside <strong>real barrels</strong>, with an authenticated REST API, a walkable library and a web viewer. Not SQL. Not ACID. Surprisingly usable.</p>
+  <a class="btn green" href="https://github.com/Untradebar/minecraftdb/releases/latest">⬇ Download</a>
+  <a class="btn" href="https://github.com/Untradebar/minecraftdb">★ GitHub</a>
+  <a class="btn" href="https://github.com/Untradebar/minecraftdb/blob/main/docs/REST_API.md">📖 API docs</a>
+  <img class="shot" src="images/library-dome.jpg" alt="Inside the library rotunda under the copper dome">
+</div></header>
+
+<section id="features"><div class="wrap">
+  <h2><span class="px">▶</span> A table is a barrel. A row is a book.</h2>
+  <div class="grid3">
+    <div class="panel card"><div class="ico">🛢️</div><h3>Auto-placed barrels</h3><p>Create a table and the plugin places and expands barrels by itself, up to 64 barrels and 1,728 records per table.</p></div>
+    <div class="panel card"><div class="ico">🌐</div><h3>REST API</h3><p>CRUD, search by text, key prefix or JSON field, cursor pagination, ETags for safe concurrent writes, import and export.</p></div>
+    <div class="panel card"><div class="ico">⚡</div><h3>Built to not lag</h3><p>Per-table index and value cache, imports run as tick-batched background jobs, reads touch exactly one slot.</p></div>
+    <div class="panel card"><div class="ico">🏛️</div><h3>Walkable library</h3><p>A domed rotunda in its own void world. Twelve table rooms per floor, every barrel on a labeled shelf.</p></div>
+    <div class="panel card"><div class="ico">📖</div><h3>Readable books</h3><p>Every record has a cover page and, for JSON, a formatted copy. Open a barrel in game and just read your data.</p></div>
+    <div class="panel card"><div class="ico">🔍</div><h3>Inspectable</h3><p>Read-only integrity checks, stats per table, JSON exports. Nothing is repaired behind your back.</p></div>
+  </div>
+</div></section>
+
+<section id="library"><div class="wrap">
+  <h2><span class="px">▶</span> The void library</h2>
+  <div class="gallery">
+    <figure><img class="shot" src="images/library-exterior.jpg" alt="Library from outside"><figcaption>The rotunda from outside</figcaption></figure>
+    <figure><img class="shot" src="images/library-hall.jpg" alt="Entrance hall"><figcaption>Quartz colonnade in the hall</figcaption></figure>
+    <figure><img class="shot" src="images/library-room-door.jpg" alt="Room door"><figcaption>Every table gets a labeled room</figcaption></figure>
+    <figure><img class="shot" src="images/library-room.jpg" alt="Table room"><figcaption>Barrels shelved along the walls</figcaption></figure>
+    <figure><img class="shot" src="images/barrel-books.jpg" alt="Barrel with books"><figcaption>One book per slot</figcaption></figure>
+    <figure><img class="shot" src="images/book-formatted.jpg" alt="Formatted book page"><figcaption>JSON, pretty printed in the book</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="dashboard"><div class="wrap">
+  <h2><span class="px">▶</span> A window into your barrels</h2>
+  <div class="grid2">
+    <img class="shot" src="images/dashboard-overview.jpg" alt="Dashboard overview with floor plan">
+    <img class="shot" src="images/dashboard-book.jpg" alt="Reading a record in the dashboard">
+  </div>
+  <p style="color:var(--muted)">The included read-only web viewer shows stats, a clickable floor plan of the library, search and a book reader. It runs as a tiny Python proxy, keeps the API key on the server and works on phones.</p>
+</div></section>
+
+<section id="quickstart"><div class="wrap">
+  <h2><span class="px">▶</span> Quick start</h2>
+  <ol class="steps">
+    <li><strong>Install.</strong> Drop the JAR from the <a href="https://github.com/Untradebar/minecraftdb/releases/latest">latest release</a> into <code>plugins/</code> of a Paper server (Java 21+) and restart.</li>
+    <li><strong>Create a table in game.</strong>
+<pre><code>/mcdb create customers
+/mcdb put customers ada {"name":"Ada","city":"Berlin"}
+/mcdb get customers ada
+/mcdb library</code></pre></li>
+    <li><strong>Enable HTTP</strong> in <code>plugins/MinecraftDB/config.yml</code> (<code>rest.enabled: true</code>, set an <code>api-key</code>), restart, then:
+<pre><code>curl -H "Authorization: Bearer $MCDB_API_KEY" http://127.0.0.1:8765/api/v1/tables
+curl -X PUT -H "Authorization: Bearer $MCDB_API_KEY" -H 'Content-Type: application/json' \
+  --data '{"value":"hello"}' http://127.0.0.1:8765/api/v1/tables/customers/records/ada</code></pre></li>
+  </ol>
+  <div class="flow" style="margin-top:30px">
+    <span class="box">HTTP client</span><span class="arrow">→</span><span class="box">Bearer auth</span><span class="arrow">→</span><span class="box">Index + cache</span><span class="arrow">→</span><span class="box">Main thread</span><span class="arrow">→</span><span class="box">Barrels</span><span class="arrow">→</span><span class="box">Books</span>
+  </div>
+</div></section>
+
+<section id="limits"><div class="wrap">
+  <h2><span class="px">▶</span> Honest limits</h2>
+  <ul class="limits">
+    <li>Values are strings up to 100 book pages (16,000 UTF-16 units).</li>
+    <li>27 books per barrel, 64 barrels per table.</li>
+    <li>No SQL, no joins, no transactions, no crash recovery.</li>
+    <li>A write updates the live inventory. Minecraft decides when it hits disk.</li>
+    <li>Keep the API on loopback and back up world and config together.</li>
+    <li>It is a fun experiment. Please do not run your bank on it.</li>
+  </ul>
+</div></section>
+
+<footer><div class="wrap">
+  <div>MinecraftDB is free and open source under the <a href="https://github.com/Untradebar/minecraftdb/blob/main/LICENSE">MIT license</a>. Icon and builds are original work. <a href="https://github.com/Untradebar/minecraftdb/blob/main/TRADEMARKS.md">Trademarks</a></div>
+  <div class="legal"><strong>NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</strong><br>Minecraft is a trademark of Mojang Synergies AB. Please don't DROP TABLE with a pickaxe.</div>
+</div></footer>
+</body>
+</html>
