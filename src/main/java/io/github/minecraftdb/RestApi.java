@@ -17,8 +17,8 @@ public final class RestApi implements AutoCloseable {
         List<String> tables();
         int createTable(String table);
         List<String> keys(String table);
-        /** All records of a table. Called on the world thread. */
-        List<Record> records(String table);
+        /** Records for the given keys, in request order. Keys that no longer exist are skipped. Called on the world thread in small batches. */
+        List<Record> records(String table, List<String> keys);
         Record get(String table, String key);
         /** ifMatch: null unconditional, -1 must exist, n must equal current version. */
         Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch);
@@ -39,6 +39,8 @@ public final class RestApi implements AutoCloseable {
     }
     private static final Gson JSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
     private static final int MAX_BODY = 131072;
+    /** Keys per world-thread call when search/export read values. Filtering and paging run on the HTTP worker. */
+    static final int FETCH_BATCH = 128;
     static final int MAX_IMPORT_BODY = 16 * 1024 * 1024;
     static final int MAX_IMPORT_RECORDS = 5000;
     private final HttpServer server;
@@ -108,15 +110,15 @@ public final class RestApi implements AutoCloseable {
                     case "search" -> {
                         require(method,"GET",x);
                         Search s=Search.of(query);
-                        List<Record> all=new ArrayList<>((List<Record>)dispatcher.call(() -> db.records(table)));
-                        respond(x,200,s.run(all));
+                        List<String> keys=new ArrayList<>((List<String>)dispatcher.call(() -> db.keys(table)));
+                        respond(x,200,s.run(keys,batch -> fetch(table,batch)));
                     }
                     case "export" -> {
                         require(method,"GET",x);
-                        List<Record> all=new ArrayList<>((List<Record>)dispatcher.call(() -> db.records(table)));
-                        all.sort(Comparator.comparing(Record::key));
+                        List<String> keys=new ArrayList<>((List<String>)dispatcher.call(() -> db.keys(table)));
+                        Collections.sort(keys);
                         List<Map<String,Object>> out=new ArrayList<>();
-                        for (Record r:all) out.add(recordMap(r));
+                        for (Record r:fetch(table,keys)) out.add(recordMap(r));
                         Map<String,Object> body=new LinkedHashMap<>();
                         body.put("format","minecraftdb-export"); body.put("version",1); body.put("table",table);
                         body.put("exported_at",Instant.now().toString()); body.put("count",out.size()); body.put("records",out);
@@ -165,6 +167,18 @@ public final class RestApi implements AutoCloseable {
         catch (Exception e) { error(x,503,"unavailable","Database unavailable. A timed-out write may already have completed; read before retrying."); }
         finally { x.close(); }
     }
+
+    /** Reads values in FETCH_BATCH sized world-thread calls so no single tick copies a whole table. */
+    @SuppressWarnings("unchecked")
+    private List<Record> fetch(String table,List<String> keys) throws Exception {
+        List<Record> out=new ArrayList<>(keys.size());
+        for (int i=0;i<keys.size();i+=FETCH_BATCH) {
+            List<String> batch=List.copyOf(keys.subList(i,Math.min(keys.size(),i+FETCH_BATCH)));
+            out.addAll((List<Record>)dispatcher.call(() -> db.records(table,batch)));
+        }
+        return out;
+    }
+    interface Fetcher { List<Record> get(List<String> keys) throws Exception; }
 
     private static byte[] body(HttpExchange x,int max) throws IOException {
         String type=x.getRequestHeaders().getFirst("Content-Type");
@@ -268,19 +282,35 @@ public final class RestApi implements AutoCloseable {
             }
             return true;
         }
-        Map<String,Object> run(List<Record> all) {
-            all.sort(Comparator.comparing(Record::key));
+        boolean needsValues() { return q!=null || field!=null; }
+        /** keys: every key of the table. Values are only fetched when a value filter needs them, or for the returned page. */
+        Map<String,Object> run(List<String> keys,Fetcher fetcher) throws Exception {
+            List<String> candidates=new ArrayList<>();
+            for (String k:keys) if (prefix==null || k.startsWith(prefix)) candidates.add(k);
+            Collections.sort(candidates);
             List<Map<String,Object>> hits=new ArrayList<>();
             int total=0; boolean more=false;
-            for (Record r:all) {
-                if (!matches(r)) continue;
-                total++;
-                if (after!=null && r.key().compareTo(after)<=0) continue;
-                if (hits.size()<limit) hits.add(recordMap(r)); else more=true;
+            if (!needsValues()) {
+                total=candidates.size();
+                List<String> page=new ArrayList<>();
+                for (String k:candidates) {
+                    if (after!=null && k.compareTo(after)<=0) continue;
+                    if (page.size()<limit) page.add(k); else { more=true; break; }
+                }
+                for (Record r:fetcher.get(page)) hits.add(recordMap(r));
+            } else {
+                for (int i=0;i<candidates.size();i+=FETCH_BATCH) {
+                    for (Record r:fetcher.get(candidates.subList(i,Math.min(candidates.size(),i+FETCH_BATCH)))) {
+                        if (!matches(r)) continue;
+                        total++;
+                        if (after!=null && r.key().compareTo(after)<=0) continue;
+                        if (hits.size()<limit) hits.add(recordMap(r)); else more=true;
+                    }
+                }
             }
             Map<String,Object> out=new LinkedHashMap<>();
             out.put("results",hits); out.put("count",hits.size()); out.put("total",total);
-            out.put("next_cursor",more ? Base64.getUrlEncoder().withoutPadding().encodeToString(((String)hits.get(hits.size()-1).get("key")).getBytes(StandardCharsets.UTF_8)) : null);
+            out.put("next_cursor",more && !hits.isEmpty() ? Base64.getUrlEncoder().withoutPadding().encodeToString(((String)hits.get(hits.size()-1).get("key")).getBytes(StandardCharsets.UTF_8)) : null);
             return out;
         }
     }

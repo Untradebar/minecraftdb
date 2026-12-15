@@ -44,8 +44,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
     private volatile boolean stopping;
 
-    private record Slot(Inventory inventory, int index) {}
-
     @Override public void onEnable() {
         versionKey = new NamespacedKey(this, "version");
         dataStartKey = new NamespacedKey(this, "data_start");
@@ -64,6 +62,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         getConfig().addDefault("storage.max-barrels-per-table", 64);
         getConfig().addDefault("import.batch-per-tick", 8);
         getConfig().addDefault("import.save-world-after-job", false);
+        getConfig().addDefault("index.value-cache-chars", 16_000_000);
         getConfig().options().copyDefaults(true);
         if (getConfig().getString("rest.api-key", "").isBlank()) {
             byte[] secret = new byte[32];
@@ -71,6 +70,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             getConfig().set("rest.api-key", Base64.getUrlEncoder().withoutPadding().encodeToString(secret));
         }
         migrateLegacyTables();
+        cache = new ValueCache(getConfig().getLong("index.value-cache-chars"));
         saveConfig();
         try { java.nio.file.Files.setPosixFilePermissions(new java.io.File(getDataFolder(), "config.yml").toPath(),
                 java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")); }
@@ -122,6 +122,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     private static String id(Block b) { return b.getWorld().getUID() + ":" + b.getX() + ":" + b.getY() + ":" + b.getZ(); }
 
     private void rebuildProtection() {
+        invalidateAll(); // barrel registry changed: every index refers to the old layout
         protectedBlocks.clear();
         protectedBlocks.addAll(getConfig().getStringList("library.retired-barrels"));
         ConfigurationSection tables = getConfig().getConfigurationSection("tables");
@@ -230,58 +231,152 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         return v == null ? 1 : v;
     }
 
-    private Slot find(List<Inventory> invs, String key) {
-        Slot found = null;
-        for (Inventory inv : invs) for (int i = 0; i < inv.getSize(); i++) {
-            BookMeta meta = record(inv.getItem(i));
-            if (meta != null && key.equals(meta.getTitle())) {
-                if (found != null) throw new RestApi.ApiException(409, "duplicate_key", "Duplicate record key; inspect barrels manually.");
-                found = new Slot(inv, i);
+    // ---------- per-table index (P0-4) ----------
+
+    /** Index plus the barrel blocks it refers to. Server thread only. */
+    private record Loaded(TableIndex idx, List<Block> blocks) {}
+    private record Failure(RuntimeException error, long at) {}
+    /** Thrown when a slot no longer matches the index. The operation is retried once on a fresh index. */
+    private static final class StaleIndex extends RuntimeException { StaleIndex() { super("stale index", null, false, false); } }
+    private final Map<String, Loaded> indexes = new HashMap<>();
+    private final Map<String, Failure> indexFailures = new HashMap<>();
+    private ValueCache cache = new ValueCache(16_000_000);
+
+    private Loaded loaded(String table) {
+        Loaded l = indexes.get(table);
+        if (l != null) return l;
+        Failure f = indexFailures.get(table);
+        // A broken table is not rescanned on every request. Writes, events and /mcdb reload-index clear this.
+        if (f != null && System.currentTimeMillis() - f.at() < 10_000) throw f.error();
+        try {
+            l = buildIndex(table);
+        } catch (RuntimeException e) {
+            if (!(e instanceof RestApi.ApiException a && a.status == 404)) indexFailures.put(table, new Failure(e, System.currentTimeMillis()));
+            throw e;
+        }
+        indexes.put(table, l);
+        indexFailures.remove(table);
+        return l;
+    }
+
+    /** Full validation happens here, once per index build: every value is decoded and re-encoded. */
+    private Loaded buildIndex(String table) {
+        List<Block> blocks = barrels(table);
+        List<Inventory> invs = inventories(table);
+        if (invs.isEmpty()) throw new RestApi.ApiException(409, "barrel_missing", "Table has no registered barrels.");
+        TableIndex idx = new TableIndex(SLOTS);
+        cache.dropTable(table);
+        for (int b = 0; b < invs.size(); b++) {
+            idx.addBarrel();
+            Inventory inv = invs.get(b);
+            for (int i = 0; i < inv.getSize(); i++) {
+                ItemStack item = inv.getItem(i);
+                if (item == null || item.getType().isAir()) continue;
+                BookMeta meta = record(item);
+                String value = validateRecord(item, meta);
+                if (idx.get(meta.getTitle()) != null) throw new RestApi.ApiException(409, "duplicate_key", "Duplicate record key: " + meta.getTitle());
+                idx.put(meta.getTitle(), new TableIndex.Entry(b, i, version(meta), etag(meta), meta.getPageCount(), value.length()));
+                cache.put(table, meta.getTitle(), value);
             }
         }
-        return found;
+        return new Loaded(idx, new ArrayList<>(blocks));
     }
+
+    private void invalidate(String table) { indexes.remove(table); indexFailures.remove(table); cache.dropTable(table); }
+    private void invalidateAll() { indexes.clear(); indexFailures.clear(); cache.clear(); }
+
+    /** Runs op on the index; a stale slot invalidates the index and retries once. */
+    private <T> T indexed(String table, java.util.function.Function<Loaded, T> op) {
+        try { return op.apply(loaded(table)); }
+        catch (StaleIndex stale) { invalidate(table); }
+        try { return op.apply(loaded(table)); }
+        catch (StaleIndex stale) { invalidate(table); throw new RestApi.ApiException(409, "index_conflict", "Table changed during the request. Retry."); }
+    }
+
+    /** The book at the indexed slot, or null when the world no longer matches the index. */
+    private BookMeta readSlot(Loaded l, TableIndex.Entry e, String key) {
+        BookMeta meta = record(inventory(l.blocks().get(e.barrel())).getItem(e.slot()));
+        return meta != null && key.equals(meta.getTitle()) && version(meta) == e.version() ? meta : null;
+    }
+
+    private String cachedValue(String table, Loaded l, TableIndex.Entry e, String key) {
+        String value = cache.get(table, key);
+        if (value != null) return value;
+        BookMeta meta = readSlot(l, e, key);
+        if (meta == null) throw new StaleIndex();
+        value = value(meta);
+        cache.put(table, key, value);
+        return value;
+    }
+
+    private String etag(BookMeta meta) { return String.valueOf(version(meta)); }
 
     private RestApi.Record get(String table, String key) {
-        Slot s = find(structuredInventories(table), key);
-        if (s == null) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
-        BookMeta meta = record(s.inventory().getItem(s.index()));
-        return new RestApi.Record(key, value(meta), version(meta));
+        return indexed(table, l -> {
+            TableIndex.Entry e = l.idx().get(key);
+            if (e == null) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
+            if (readSlot(l, e, key) == null) throw new StaleIndex();
+            return new RestApi.Record(key, cachedValue(table, l, e, key), e.version());
+        });
     }
 
-    private List<String> keys(String table) {
-        List<String> keys = new ArrayList<>();
-        for (Inventory inv : structuredInventories(table)) for (ItemStack item : inv.getContents()) {
-            BookMeta meta = record(item);
-            if (meta != null) keys.add(meta.getTitle());
+    private List<String> keys(String table) { return indexed(table, l -> l.idx().keys()); }
+
+    /** Values for the given keys in request order; keys deleted meanwhile are skipped. */
+    private List<RestApi.Record> records(String table, List<String> keys) {
+        return indexed(table, l -> {
+            List<RestApi.Record> out = new ArrayList<>(keys.size());
+            for (String key : keys) {
+                TableIndex.Entry e = l.idx().get(key);
+                if (e != null) out.add(new RestApi.Record(key, cachedValue(table, l, e, key), e.version()));
+            }
+            return out;
+        });
+    }
+
+    /** A verified free slot, placing a new barrel when the table is full. */
+    private int[] freeSlot(String table, Loaded l) {
+        int[] target = l.idx().firstFree();
+        if (target != null) {
+            ItemStack there = inventory(l.blocks().get(target[0])).getItem(target[1]);
+            if (there != null && !there.getType().isAir()) throw new StaleIndex();
+            return target;
         }
-        return keys.stream().sorted().toList();
+        if (l.idx().barrels() >= getConfig().getInt("storage.max-barrels-per-table"))
+            throw new RestApi.ApiException(409, "table_full", "Table reached storage.max-barrels-per-table.");
+        l.blocks().add(addTableBarrel(table, l.idx().barrels()));
+        l.idx().addBarrel();
+        return new int[] {l.idx().barrels() - 1, 0};
+    }
+
+    /** Writes one book and updates index and cache. existing must already be verified against the world. */
+    private RestApi.Record writeRecord(String table, Loaded l, String key, String value, TableIndex.Entry existing, long nextVersion) {
+        Built built = buildBook(table, key, value, nextVersion);
+        int[] target = existing != null ? new int[] {existing.barrel(), existing.slot()} : freeSlot(table, l);
+        inventory(l.blocks().get(target[0])).setItem(target[1], built.item());
+        l.idx().put(key, new TableIndex.Entry(target[0], target[1], nextVersion, built.etag(), built.pages(), value.length()));
+        cache.put(table, key, value);
+        return new RestApi.Record(key, value, nextVersion);
     }
 
     /** ifMatch: null = unconditional, -1 = must exist, n = must be version n. */
     private RestApi.Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch) {
         BookCodec.name(key);
         BookCodec.encode(value);
-        List<Inventory> invs = structuredInventories(table);
-        Slot s = find(invs, key);
-        long current = s == null ? 0 : version(record(s.inventory().getItem(s.index())));
-        if (ifNoneMatch && s != null) throw new RestApi.ApiException(412, "precondition_failed", "Record already exists.");
-        if (ifMatch != null && (s == null || (ifMatch >= 0 && ifMatch != current)))
-            throw new RestApi.ApiException(412, "precondition_failed", "Record version changed. Current version: " + current + ".");
-        ItemStack book = buildBook(table, key, value, current + 1);
-        if (s == null) {
-            for (Inventory inv : invs) { int free = inv.firstEmpty(); if (free >= 0) { s = new Slot(inv, free); break; } }
-        }
-        if (s == null) {
-            if (invs.size() >= getConfig().getInt("storage.max-barrels-per-table"))
-                throw new RestApi.ApiException(409, "table_full", "Table reached storage.max-barrels-per-table.");
-            s = new Slot(inventory(addTableBarrel(table, invs.size())), 0);
-        }
-        s.inventory().setItem(s.index(), book);
-        return new RestApi.Record(key, value, current + 1);
+        return indexed(table, l -> {
+            TableIndex.Entry e = l.idx().get(key);
+            if (e != null && readSlot(l, e, key) == null) throw new StaleIndex();
+            long current = e == null ? 0 : e.version();
+            if (ifNoneMatch && e != null) throw new RestApi.ApiException(412, "precondition_failed", "Record already exists.");
+            if (ifMatch != null && (e == null || (ifMatch >= 0 && ifMatch != current)))
+                throw new RestApi.ApiException(412, "precondition_failed", "Record version changed. Current version: " + current + ".");
+            return writeRecord(table, l, key, value, e, current + 1);
+        });
     }
 
-    private ItemStack buildBook(String table, String key, String value, long nextVersion) {
+    private record Built(ItemStack item, int pages, String etag) {}
+
+    private Built buildBook(String table, String key, String value, long nextVersion) {
         ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
         BookMeta meta = (BookMeta) book.getItemMeta();
         if (!meta.setTitle(key)) throw new IllegalArgumentException("Invalid book title.");
@@ -292,18 +387,24 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         meta.getPersistentDataContainer().set(dataCountKey, PersistentDataType.INTEGER, layout.dataCount());
         meta.getPersistentDataContainer().set(versionKey, PersistentDataType.LONG, nextVersion);
         if (!book.setItemMeta(meta)) throw new IllegalStateException("Could not set book metadata.");
-        if (!value.equals(value((BookMeta) book.getItemMeta())))
+        BookMeta written = (BookMeta) book.getItemMeta();
+        if (!value.equals(value(written)))
             throw new IllegalArgumentException("Book metadata cannot preserve this value exactly.");
-        return book;
+        return new Built(book, layout.pages().size(), etag(written));
     }
 
     private void delete(String table, String key, Long ifMatch) {
-        Slot s = find(structuredInventories(table), key);
-        if (s == null) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
-        long current = version(record(s.inventory().getItem(s.index())));
-        if (ifMatch != null && ifMatch >= 0 && ifMatch != current)
-            throw new RestApi.ApiException(412, "precondition_failed", "Record version changed. Current version: " + current + ".");
-        s.inventory().setItem(s.index(), null);
+        indexed(table, l -> {
+            TableIndex.Entry e = l.idx().get(key);
+            if (e == null) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
+            if (readSlot(l, e, key) == null) throw new StaleIndex();
+            if (ifMatch != null && ifMatch >= 0 && ifMatch != e.version())
+                throw new RestApi.ApiException(412, "precondition_failed", "Record version changed. Current version: " + e.version() + ".");
+            inventory(l.blocks().get(e.barrel())).setItem(e.slot(), null);
+            l.idx().remove(key);
+            cache.remove(table, key);
+            return null;
+        });
     }
 
     private String value(BookMeta meta) {
@@ -349,33 +450,17 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     /** Fully validated inventories (decodes every value). Only for check, migration and other explicit maintenance. */
-    private List<Inventory> validatedInventories(String table) { return scanInventories(table, true); }
-
-    /** Structurally validated inventories. Values are not decoded. */
-    private List<Inventory> structuredInventories(String table) { return scanInventories(table, false); }
-
-    private List<Inventory> scanInventories(String table, boolean full) {
+    private List<Inventory> validatedInventories(String table) {
         List<Inventory> invs = inventories(table);
         if (invs.isEmpty()) throw new RestApi.ApiException(409, "barrel_missing", "Table has no registered barrels.");
         Set<String> seen = new HashSet<>();
         for (Inventory inv : invs) for (ItemStack item : inv.getContents()) {
             if (item == null || item.getType().isAir()) continue;
             BookMeta meta = record(item);
-            if (full) validateRecord(item, meta); else validateStructure(item, meta);
+            validateRecord(item, meta);
             if (!seen.add(meta.getTitle())) throw new RestApi.ApiException(409, "duplicate_key", "Duplicate record key: " + meta.getTitle());
         }
         return invs;
-    }
-
-    /** One pass over the table: key to slot. Replaces repeated find() calls. */
-    private Map<String, Slot> slotMap(List<Inventory> invs) {
-        Map<String, Slot> out = new HashMap<>();
-        for (Inventory inv : invs) for (int i = 0; i < inv.getSize(); i++) {
-            BookMeta meta = record(inv.getItem(i));
-            if (meta != null && out.put(meta.getTitle(), new Slot(inv, i)) != null)
-                throw new RestApi.ApiException(409, "duplicate_key", "Duplicate record key: " + meta.getTitle());
-        }
-        return out;
     }
 
     private Map<String, Object> check() {
@@ -432,19 +517,13 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             totals.put("tables", all.size());
             return Map.of("tables", all, "totals", totals, "scanned_at", scannedAt, "note", SCAN_NOTE);
         }
-        List<Inventory> invs = structuredInventories(table);
-        long records = 0, pages = 0, characters = 0, slots = 0;
-        for (Inventory inv : invs) {
-            slots += inv.getSize();
-            for (ItemStack item : inv.getContents()) {
-                BookMeta meta = record(item);
-                if (meta != null) { records++; pages += meta.getPageCount(); characters += value(meta).length(); }
-            }
-        }
+        TableIndex idx = loaded(table).idx();
+        long records = idx.records(), pages = idx.pages(), characters = idx.characters(), slots = idx.slots();
+        int barrelCount = idx.barrels();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("table", table); out.put("barrels", invs.size()); out.put("records", records);
+        out.put("table", table); out.put("barrels", barrelCount); out.put("records", records);
         out.put("slots", slots); out.put("free_slots", slots - records);
-        out.put("max_records", (long) Math.max(invs.size(), libraryTable(table) ? Math.min(VoidLibrary.CAPACITY, getConfig().getInt("storage.max-barrels-per-table")) : getConfig().getInt("storage.max-barrels-per-table")) * SLOTS);
+        out.put("max_records", (long) Math.max(barrelCount, libraryTable(table) ? Math.min(VoidLibrary.CAPACITY, getConfig().getInt("storage.max-barrels-per-table")) : getConfig().getInt("storage.max-barrels-per-table")) * SLOTS);
         out.put("pages", pages); out.put("characters", characters); out.put("scanned_at", scannedAt); out.put("note", SCAN_NOTE);
         return out;
     }
@@ -475,22 +554,20 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         LinkedHashMap<String, String> input = new LinkedHashMap<>(records);
         // Values were validated (encode) by RestApi.parseImport off the server thread. Only cheap key checks here.
         for (var entry : input.entrySet()) { BookCodec.name(entry.getKey()); if (entry.getValue() == null) throw new IllegalArgumentException("Missing value."); }
-        List<Inventory> invs = structuredInventories(table);
-        Map<String, Slot> existing = slotMap(invs);
-        int free = 0;
-        for (Inventory inv : invs) for (ItemStack item : inv.getContents()) if (item == null || item.getType().isAir()) free++;
+        TableIndex idx = loaded(table).idx();
+        int free = idx.freeSlots(), barrelCount = idx.barrels();
         int inserted = 0, updated = 0, skipped = 0;
         for (String key : input.keySet()) {
-            if (!existing.containsKey(key)) inserted++;
+            if (idx.get(key) == null) inserted++;
             else if (overwrite) updated++;
             else skipped++;
         }
         int newBarrels = Math.max(0, (inserted - free + SLOTS - 1) / SLOTS);
         RestApi.ApiException capacityError = null;
         try {
-            if (newBarrels > Math.max(0, getConfig().getInt("storage.max-barrels-per-table") - invs.size()))
+            if (newBarrels > Math.max(0, getConfig().getInt("storage.max-barrels-per-table") - barrelCount))
                 throw new RestApi.ApiException(409, "table_full", "Import exceeds storage.max-barrels-per-table. Nothing was written.");
-            probeTableCapacity(table, invs.size(), newBarrels);
+            probeTableCapacity(table, barrelCount, newBarrels);
         } catch (RestApi.ApiException e) { capacityError = e; }
         if (apply && capacityError != null) throw capacityError;
         Map<String, Object> out = new LinkedHashMap<>();
@@ -536,58 +613,47 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         if (!job.finished()) return;
         jobQueue.pollFirst();
         jobOps.remove(job.id);
-        if (getConfig().getBoolean("import.save-world-after-job", false) && !ops.blocks.isEmpty()) ops.blocks.get(0).getWorld().save();
+        if (getConfig().getBoolean("import.save-world-after-job", false)) {
+            try { barrels(job.table).get(0).getWorld().save(); } catch (RuntimeException ignored) {}
+        }
         getLogger().info("Import job " + job.id + " " + job.state() + ": " + JSON.toJson(job.snapshot()));
     }
 
-    /** Job-local slot map, built once per job and verified before every write. */
+    /** Job operations on the shared table index. Every slot is verified against the world before use. */
     private final class JobOps implements ImportJob.Ops {
         final String table;
-        List<Block> blocks = new ArrayList<>();
-        Map<String, int[]> slots;
-        Deque<int[]> free;
         JobOps(String table) { this.table = table; }
-        void load() {
-            List<Inventory> invs = structuredInventories(table);
-            blocks = barrels(table);
-            slots = new HashMap<>(); free = new ArrayDeque<>();
-            for (int b = 0; b < invs.size(); b++) for (int i = 0; i < invs.get(b).getSize(); i++) {
-                BookMeta meta = record(invs.get(b).getItem(i));
-                if (meta != null) slots.put(meta.getTitle(), new int[] {b, i});
-                else free.add(new int[] {b, i});
-            }
-        }
-        ItemStack item(int[] p) { return inventory(blocks.get(p[0])).getItem(p[1]); }
         public Long version(String key) {
-            if (slots == null) load();
-            int[] p = slots.get(key);
-            BookMeta meta = p == null ? null : record(item(p));
-            if (p != null && (meta == null || !key.equals(meta.getTitle()))) { load(); p = slots.get(key); meta = p == null ? null : record(item(p)); }
-            return meta == null ? null : MinecraftDB.this.version(meta);
+            return indexed(table, l -> {
+                TableIndex.Entry e = l.idx().get(key);
+                if (e != null && readSlot(l, e, key) == null) throw new StaleIndex();
+                return e == null ? null : e.version();
+            });
         }
         public boolean hasFreeSlot() {
-            if (slots == null) load();
-            while (!free.isEmpty()) {
-                ItemStack item = item(free.peekFirst());
-                if (item == null || item.getType().isAir()) return true;
-                free.pollFirst();
-            }
-            return false;
+            return indexed(table, l -> {
+                int[] p = l.idx().firstFree();
+                if (p == null) return false;
+                ItemStack there = inventory(l.blocks().get(p[0])).getItem(p[1]);
+                if (there != null && !there.getType().isAir()) throw new StaleIndex();
+                return true;
+            });
         }
         public void allocateBarrel() {
-            if (blocks.size() >= getConfig().getInt("storage.max-barrels-per-table"))
-                throw new RestApi.ApiException(409, "table_full", "Table reached storage.max-barrels-per-table.");
-            Block block = addTableBarrel(table, blocks.size());
-            blocks.add(block);
-            for (int i = 0; i < SLOTS; i++) free.add(new int[] {blocks.size() - 1, i});
+            indexed(table, l -> {
+                if (l.idx().barrels() >= getConfig().getInt("storage.max-barrels-per-table"))
+                    throw new RestApi.ApiException(409, "table_full", "Table reached storage.max-barrels-per-table.");
+                l.blocks().add(addTableBarrel(table, l.idx().barrels()));
+                l.idx().addBarrel();
+                return null;
+            });
         }
         public void write(String key, String value, long nextVersion) {
-            ItemStack book = buildBook(table, key, value, nextVersion);
-            int[] p = slots.get(key);
-            if (p == null) p = free.pollFirst();
-            if (p == null) throw new IllegalStateException("No free slot.");
-            inventory(blocks.get(p[0])).setItem(p[1], book);
-            slots.put(key, p);
+            indexed(table, l -> {
+                TableIndex.Entry e = l.idx().get(key);
+                if (e != null && readSlot(l, e, key) == null) throw new StaleIndex();
+                return writeRecord(table, l, key, value, e, nextVersion);
+            });
         }
     }
 
@@ -778,15 +844,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             public List<String> tables() { return tableNames(); }
             public int createTable(String table) { MinecraftDB.this.createTable(table); return 1; }
             public List<String> keys(String table) { return MinecraftDB.this.keys(table); }
-            public List<RestApi.Record> records(String table) {
-                List<RestApi.Record> out = new ArrayList<>();
-                for (Inventory inv : structuredInventories(table)) for (ItemStack item : inv.getContents()) {
-                    BookMeta meta = record(item);
-                    if (meta != null) out.add(new RestApi.Record(meta.getTitle(), value(meta), version(meta)));
-                }
-                out.sort(Comparator.comparing(RestApi.Record::key));
-                return out;
-            }
+            public List<RestApi.Record> records(String table, List<String> keys) { return MinecraftDB.this.records(table, keys); }
             public RestApi.Record get(String table, String key) { return MinecraftDB.this.get(table, key); }
             public RestApi.Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch) { return MinecraftDB.this.put(table, key, value, ifMatch, ifNoneMatch); }
             public void delete(String table, String key, Long ifMatch) { MinecraftDB.this.delete(table, key, ifMatch); }
@@ -838,6 +896,11 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     public void onDrag(InventoryDragEvent e) {
         if (isProtected(e.getView().getTopInventory())) e.setCancelled(true);
     }
+    /** Anything that may have touched a database barrel outside the plugin invalidates the indexes. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onCloseDatabase(org.bukkit.event.inventory.InventoryCloseEvent e) { if (isProtected(e.getInventory())) invalidateAll(); }
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBreakDatabase(BlockBreakEvent e) { if (isProtected(e.getBlock())) invalidateAll(); }
 
     // ---------- commands ----------
 
@@ -874,7 +937,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                 case "export" -> {
                     exact(args, 3);
                     String table = BookCodec.name(args[1]);
-                    List<RestApi.Record> records = database().records(table);
+                    List<RestApi.Record> records = records(table, keys(table));
                     java.nio.file.Path file = exportPath(args[2]);
                     Map<String, Object> body = new LinkedHashMap<>();
                     body.put("format", "minecraftdb-export"); body.put("version", 1); body.put("table", table);
@@ -923,7 +986,13 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                     for (Block b : barrels(t)) { protectedBlocks.remove(id(b)); b.setType(Material.AIR); }
                     getConfig().set("tables." + t, null);
                     saveConfig();
+                    invalidate(t);
                     sender.sendMessage("Dropped empty table " + t + " and removed its barrels.");
+                }
+                case "reload-index" -> {
+                    if (args.length > 2) throw new IllegalArgumentException("Usage: /mcdb reload-index [table]");
+                    if (args.length == 2) { String t = BookCodec.name(args[1]); invalidate(t); sender.sendMessage("Rebuilt index of " + t + ": " + loaded(t).idx().records() + " records."); }
+                    else { invalidateAll(); sender.sendMessage("All indexes dropped. They are rebuilt lazily on next access."); }
                 }
                 case "job" -> { exact(args, 2); sender.sendMessage(JSON.toJson(job(args[1]))); }
                 case "tables" -> { exact(args, 1); sender.sendMessage("Tables: " + tableNames()); }
@@ -976,6 +1045,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb library clear-old [apply] (remove the retired row layout after migration)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default, apply runs as a background job)\n/mcdb job <id>");
+        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb library clear-old [apply] (remove the retired row layout after migration)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default, apply runs as a background job)\n/mcdb job <id>\n/mcdb reload-index [table]");
     }
 }

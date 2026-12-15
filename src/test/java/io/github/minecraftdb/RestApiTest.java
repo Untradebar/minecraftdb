@@ -122,7 +122,13 @@ public final class RestApiTest {
             public int createTable(String t) { if(!tables.add(t)) throw new RestApi.ApiException(409,"table_exists","Exists."); data.put(t,new LinkedHashMap<>()); return 1; }
             public List<String> keys(String t) { table(t); return records.keySet().stream().sorted().toList(); }
             // Deliberately unsorted so HTTP sorting is tested, not supplied by the mock.
-            public List<RestApi.Record> records(String t) { table(t); return List.copyOf(records.values()); }
+            public List<RestApi.Record> records(String t,List<String> keys) {
+                table(t);
+                RestApiTest.check(keys.size()<=RestApi.FETCH_BATCH,"values are fetched in bounded batches");
+                List<RestApi.Record> out=new ArrayList<>();
+                for(String k:keys) if(records.containsKey(k)) out.add(records.get(k));
+                return out;
+            }
             public Map<String,Object> stats(String t) {
                 RestApiTest.check(Thread.currentThread().getName().equals("test-world-thread"),"stats world thread");
                 if(t!=null) { table(t); return Map.of("table",t,"records",records.size(),"slots",27,"free_slots",27-records.size()); }
