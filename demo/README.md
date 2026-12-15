@@ -41,3 +41,7 @@ Bind only to `127.0.0.1`. Changing `--host` can expose the table contents withou
 ```sh
 python -m unittest discover -s demo -p 'test_*.py'
 ```
+
+## Hosting behind a reverse proxy
+
+The page uses relative API paths, so it can live under a sub-path. Run it on 127.0.0.1 and pass the public hostname, for example `python demo/server.py --port 8766 --allow-host example.org`, then proxy a path such as `/minecraftdb/web/*` to it with the prefix stripped. Restrict access with an IP allowlist, because the page shows your data.

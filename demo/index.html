@@ -342,7 +342,7 @@
   async function api(path) {
     let resp;
     try {
-      resp = await fetch("/api/" + path, { headers: { "Accept": "application/json" }, cache: "no-store" });
+      resp = await fetch("api/" + path, { headers: { "Accept": "application/json" }, cache: "no-store" });
     } catch (e) {
       throw new ApiError(0, "network", "Der Demo-Server ist nicht erreichbar.");
     }

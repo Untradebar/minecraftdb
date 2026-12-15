@@ -163,6 +163,8 @@ def main():
     parser = argparse.ArgumentParser(description="MinecraftDB read-only demo server")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--allow-host", action="append", default=[],
+                        help="extra Host header to accept, e.g. when behind a reverse proxy")
     args = parser.parse_args()
 
     DemoHandler.api_key = load_api_key()
@@ -176,6 +178,8 @@ def main():
         )
 
     DemoHandler.allowed_hosts.add(args.host.lower())
+    for extra in args.allow_host:
+        DemoHandler.allowed_hosts.add(extra.strip().lower())
     httpd = ThreadingHTTPServer((args.host, args.port), DemoHandler)
     httpd.daemon_threads = True
     print("MinecraftDB demo on http://%s:%d/  (upstream: %s)"
