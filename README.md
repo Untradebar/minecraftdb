@@ -44,7 +44,7 @@ cd minecraftdb
 mvn clean package
 ```
 
-Copy `target/minecraftdb-0.4.0.jar` into your Paper server's `plugins/` directory, then restart. Use a disposable test world first. The clone URL requires access while the repository is private.
+Copy `target/minecraftdb-0.5.0.jar` into your Paper server's `plugins/` directory, then restart. Use a disposable test world first. The clone URL requires access while the repository is private.
 
 ### 2. Create your first table
 
@@ -85,6 +85,10 @@ curl -G -H "Authorization: Bearer $MCDB_API_KEY" \
 ```
 
 For remote access use a TLS reverse proxy with access controls and limits. Do not expose the plain HTTP listener to the internet or embed the bearer key in a public frontend.
+
+## A walkable void library
+
+Turn your database into a building: each table gets a numbered room, clear walkways, lighting and neatly arranged barrels in an empty world. `/mcdb migrate-library` previews the move, `/mcdb migrate-library apply` copies and verifies the books, and `/mcdb library` takes you there. [Migration and dedicated-server setup](docs/VOID_LIBRARY.md).
 
 ## The demo: a window into your barrels
 

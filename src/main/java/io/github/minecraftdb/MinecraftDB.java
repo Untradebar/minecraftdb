@@ -37,6 +37,11 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     private static final com.google.gson.Gson JSON = new com.google.gson.GsonBuilder().disableHtmlEscaping().create();
     private final Set<String> protectedBlocks = new HashSet<>();
     private RestApi rest;
+    private VoidLibrary library;
+
+    @Override public org.bukkit.generator.ChunkGenerator getDefaultWorldGenerator(String worldName, String id) {
+        return VoidLibrary.WORLD.equals(worldName) ? VoidLibrary.generator() : null;
+    }
     private volatile boolean stopping;
 
     private record Slot(Inventory inventory, int index) {}
@@ -45,6 +50,8 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         versionKey = new NamespacedKey(this, "version");
         dataStartKey = new NamespacedKey(this, "data_start");
         dataCountKey = new NamespacedKey(this, "data_count");
+        library = new VoidLibrary(this);
+        getConfig().addDefault("library.enabled", false);
         getConfig().addDefault("tables", new LinkedHashMap<String, Object>());
         getConfig().addDefault("rest.enabled", false);
         getConfig().addDefault("rest.host", "127.0.0.1");
@@ -68,6 +75,8 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         catch (java.io.IOException | UnsupportedOperationException e) { getLogger().warning("Protect config.yml: it contains the REST API key."); }
         rebuildProtection();
         getServer().getPluginManager().registerEvents(this, this);
+        getServer().getPluginManager().registerEvents(library, this);
+        Bukkit.getScheduler().runTask(this, () -> { if (library.enabled()) library.world(); });
         if (getConfig().getBoolean("rest.enabled")) {
             try {
                 rest = new RestApi(getConfig().getString("rest.host"), getConfig().getInt("rest.port"),
@@ -110,6 +119,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
 
     private void rebuildProtection() {
         protectedBlocks.clear();
+        protectedBlocks.addAll(getConfig().getStringList("library.retired-barrels"));
         ConfigurationSection tables = getConfig().getConfigurationSection("tables");
         if (tables == null) return;
         for (String t : tables.getKeys(false)) {
@@ -159,7 +169,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
 
     private void createTable(String table) {
         if (getConfig().contains("tables." + table)) throw new RestApi.ApiException(409, "table_exists", "Table already exists.");
-        Block b = allocateBarrel();
+        Block b = library.enabled() ? library.allocate(table, 0) : allocateBarrel();
         registerTable(table, b);
     }
 
@@ -174,6 +184,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         if (getConfig().contains("tables." + table)) throw new IllegalArgumentException("Table already exists.");
         Block b = p.getTargetBlockExact(6);
         if (b == null || !(b.getState() instanceof Barrel barrel)) throw new IllegalArgumentException("Look at an empty barrel within 6 blocks.");
+        if (library.owns(b.getWorld())) throw new IllegalArgumentException("Use /mcdb create for stable library room allocation.");
         if (isProtected(b)) throw new IllegalArgumentException("Barrel already registered.");
         if (!barrel.getInventory().isEmpty()) throw new IllegalArgumentException("Barrel must be empty.");
         registerTable(table, b);
@@ -260,7 +271,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         if (s == null) {
             if (invs.size() >= getConfig().getInt("storage.max-barrels-per-table"))
                 throw new RestApi.ApiException(409, "table_full", "Table reached storage.max-barrels-per-table.");
-            Block b = allocateBarrel(barrels(table).get(0).getWorld());
+            Block b = allocateTableBarrel(table, invs.size());
             List<String> list = new ArrayList<>(getConfig().getStringList("tables." + table + ".barrels"));
             list.add(b.getX() + "," + b.getY() + "," + b.getZ());
             getConfig().set("tables." + table + ".barrels", list);
@@ -400,7 +411,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("table", table); out.put("barrels", invs.size()); out.put("records", records);
         out.put("slots", slots); out.put("free_slots", slots - records);
-        out.put("max_records", (long) Math.max(invs.size(), getConfig().getInt("storage.max-barrels-per-table")) * SLOTS);
+        out.put("max_records", (long) Math.max(invs.size(), libraryTable(table) ? Math.min(VoidLibrary.CAPACITY, getConfig().getInt("storage.max-barrels-per-table")) : getConfig().getInt("storage.max-barrels-per-table")) * SLOTS);
         out.put("pages", pages); out.put("characters", characters); out.put("scanned_at", scannedAt); out.put("note", SCAN_NOTE);
         return out;
     }
@@ -456,16 +467,16 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         try {
             if (newBarrels > Math.max(0, getConfig().getInt("storage.max-barrels-per-table") - invs.size()))
                 throw new RestApi.ApiException(409, "table_full", "Import exceeds storage.max-barrels-per-table. Nothing was written.");
-            probeCapacity(barrels(table).get(0).getWorld(), newBarrels);
+            probeTableCapacity(table, invs.size(), newBarrels);
         } catch (RestApi.ApiException e) { capacityError = e; }
         if (apply && capacityError != null) throw capacityError;
         // Apply never trusts a previous preview. Recheck all current inventories and capacity on the world thread.
         if (apply) {
             invs = validatedInventories(table);
             World world = barrels(table).get(0).getWorld();
-            probeCapacity(world, newBarrels);
+            probeTableCapacity(table, invs.size(), newBarrels);
             for (int n = 0; n < newBarrels; n++) {
-                Block block = allocateBarrel(world);
+                Block block = allocateTableBarrel(table, invs.size());
                 List<String> locations = new ArrayList<>(getConfig().getStringList("tables." + table + ".barrels"));
                 locations.add(block.getX() + "," + block.getY() + "," + block.getZ());
                 getConfig().set("tables." + table + ".barrels", locations);
@@ -493,6 +504,112 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         if (capacityError != null) out.put("capacity_error", capacityError.getMessage());
         out.put("note", "No transaction guarantee. " + SCAN_NOTE);
         return out;
+    }
+
+    private boolean libraryTable(String table) {
+        return library.owns(barrels(table).get(0).getWorld());
+    }
+
+    private Block allocateTableBarrel(String table, int index) {
+        return libraryTable(table) ? library.allocate(table, index) : allocateBarrel(barrels(table).get(0).getWorld());
+    }
+
+    private void probeTableCapacity(String table, int first, int count) {
+        if (libraryTable(table)) library.probe(table, first, count);
+        else probeCapacity(barrels(table).get(0).getWorld(), count);
+    }
+
+    /** Runs entirely on the server thread, as do REST writes. Original inventories are never changed. */
+    private String migrateLibrary(boolean apply) throws java.io.IOException {
+        if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("Migration requires the server thread.");
+        Map<String, List<ItemStack[]>> snapshots = new LinkedHashMap<>();
+        Set<String> sources = new HashSet<>();
+        int count = 0;
+        for (String table : tableNames()) {
+            List<Inventory> inventories = validatedInventories(table);
+            for (Block block : barrels(table)) if (!sources.add(id(block)))
+                throw new IllegalStateException("A barrel belongs to multiple tables. Migration refused.");
+            if (libraryTable(table)) continue;
+            if (inventories.size() > VoidLibrary.CAPACITY)
+                throw new IllegalStateException("Table " + table + " exceeds the 64-barrel library limit.");
+            List<ItemStack[]> copies = new ArrayList<>();
+            for (Inventory inventory : inventories) {
+                ItemStack[] copy = new ItemStack[inventory.getSize()];
+                for (int i = 0; i < copy.length; i++) copy[i] = inventory.getItem(i) == null ? null : inventory.getItem(i).clone();
+                copies.add(copy);
+            }
+            snapshots.put(table, copies);
+            count += copies.size();
+        }
+        if (!apply) return "Preview: " + snapshots.size() + " tables, " + count + " barrels. All source books validated. Limit 64 barrels/table. No writes. Target availability rechecked by apply.";
+        String before = getConfig().saveToString();
+        java.nio.file.Path config = getDataFolder().toPath().resolve("config.yml");
+        String stamp = java.time.Instant.now().toString().replace(':', '-').replace('.', '-') + "-" + UUID.randomUUID();
+        java.nio.file.Path backup = config.resolveSibling("config.library-backup-" + stamp + ".yml");
+        java.nio.file.Files.copy(config, backup, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+        List<Block> targets = new ArrayList<>();
+        Map<String, List<String>> locations = new LinkedHashMap<>();
+        library.beginBuild();
+        try {
+            for (String table : snapshots.keySet()) library.room(table, true);
+            for (var entry : snapshots.entrySet()) library.probe(entry.getKey(), 0, entry.getValue().size());
+            for (var entry : snapshots.entrySet()) {
+                List<String> positions = new ArrayList<>();
+                for (int i = 0; i < entry.getValue().size(); i++) {
+                    Block target = library.allocate(entry.getKey(), i);
+                    targets.add(target);
+                    Inventory inventory = ((Barrel) target.getState()).getInventory();
+                    ItemStack[] snapshot = entry.getValue().get(i);
+                    for (int slot = 0; slot < snapshot.length; slot++) inventory.setItem(slot, snapshot[slot] == null ? null : snapshot[slot].clone());
+                    for (int slot = 0; slot < snapshot.length; slot++) {
+                        ItemStack actual = inventory.getItem(slot), expected = snapshot[slot];
+                        if (!Objects.equals(expected, actual)) throw new IllegalStateException("Exact ItemStack verification failed.");
+                        if (expected != null && !expected.getType().isAir()) {
+                            BookMeta a = record(actual), b = record(expected);
+                            validateRecord(actual, a);
+                            if (version(a) != version(b) || !value(a).equals(value(b))) throw new IllegalStateException("Record verification failed.");
+                        }
+                    }
+                    positions.add(target.getX() + "," + target.getY() + "," + target.getZ());
+                }
+                locations.put(entry.getKey(), positions);
+            }
+            // Persist copies before publishing their registry. This is not a crash-atomic filesystem transaction.
+            library.world().save();
+            List<String> retired = new ArrayList<>(getConfig().getStringList("library.retired-barrels"));
+            for (String table : snapshots.keySet()) {
+                for (Block block : barrels(table)) if (!retired.contains(id(block))) retired.add(id(block));
+                String history = "library.migrations." + stamp + ".tables." + table;
+                getConfig().set(history + ".world", getConfig().getString("tables." + table + ".world"));
+                getConfig().set(history + ".barrels", getConfig().getStringList("tables." + table + ".barrels"));
+                getConfig().set("tables." + table + ".world", library.world().getUID().toString());
+                getConfig().set("tables." + table + ".barrels", locations.get(table));
+            }
+            getConfig().set("library.retired-barrels", retired);
+            getConfig().set("library.enabled", true);
+            saveConfigAtomically(config);
+            library.finishBuild();
+            rebuildProtection();
+            return "Migrated " + snapshots.size() + " tables / " + count + " barrels. Exact items, values and versions verified. Library enabled. Original barrels retained read-only. Backup: " + backup.getFileName();
+        } catch (Exception failure) {
+            for (Block block : targets) { if (block.getState() instanceof Barrel barrel) barrel.getInventory().clear(); block.setType(Material.AIR, false); }
+            library.rollbackBuild();
+            try {
+                getConfig().loadFromString(before);
+                java.nio.file.Files.copy(backup, config, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (Exception rollback) { failure.addSuppressed(rollback); getLogger().severe("Config rollback failed. Restore " + backup); }
+            rebuildProtection();
+            throw new IllegalStateException("Migration failed. Original barrels untouched. " + failure.getMessage(), failure);
+        }
+    }
+
+    private void saveConfigAtomically(java.nio.file.Path config) throws java.io.IOException {
+        java.nio.file.Path temporary = java.nio.file.Files.createTempFile(getDataFolder().toPath(), "library-config-", ".tmp");
+        try {
+            java.nio.file.Files.copy(config, temporary, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+            java.nio.file.Files.writeString(temporary, getConfig().saveToString(), java.nio.charset.StandardCharsets.UTF_8);
+            java.nio.file.Files.move(temporary, config, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } finally { java.nio.file.Files.deleteIfExists(temporary); }
     }
 
     // ---------- REST bridge ----------
@@ -539,6 +656,13 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     // ---------- protection ----------
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPiston(org.bukkit.event.block.BlockPistonExtendEvent e) { if (e.getBlocks().stream().anyMatch(this::isProtected)) e.setCancelled(true); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPiston(org.bukkit.event.block.BlockPistonRetractEvent e) { if (e.getBlocks().stream().anyMatch(this::isProtected)) e.setCancelled(true); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onEntityChange(org.bukkit.event.entity.EntityChangeBlockEvent e) { if (isProtected(e.getBlock())) e.setCancelled(true); }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBreak(BlockBreakEvent e) {
         if (isProtected(e.getBlock())) { e.setCancelled(true); e.getPlayer().sendMessage("MinecraftDB: this barrel is a database. Please do not DROP TABLE with a pickaxe."); }
     }
@@ -582,6 +706,17 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         if (args.length == 0) { help(sender); return true; }
         try {
             switch (args[0].toLowerCase(Locale.ROOT)) {
+                case "library" -> {
+                    exact(args, 1);
+                    Location spawn = library.spawn();
+                    if (sender instanceof Player p) p.teleport(spawn);
+                    sender.sendMessage("Library ready: " + spawn.getWorld().getName() + " " + spawn.getBlockX() + " " + spawn.getBlockY() + " " + spawn.getBlockZ());
+                }
+                case "migrate-library" -> {
+                    if (args.length > 2 || (args.length == 2 && !args[1].equalsIgnoreCase("preview") && !args[1].equalsIgnoreCase("apply")))
+                        throw new IllegalArgumentException("Usage: /mcdb migrate-library [preview|apply]");
+                    sender.sendMessage(migrateLibrary(args.length == 2 && args[1].equalsIgnoreCase("apply")));
+                }
                 case "check" -> { exact(args, 1); sender.sendMessage(JSON.toJson(check())); }
                 case "stats" -> {
                     if (args.length > 2) throw new IllegalArgumentException("Usage: /mcdb stats [table]");
@@ -691,6 +826,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB 0.3.2\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default)");
+        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default)");
     }
 }

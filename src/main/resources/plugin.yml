@@ -1,5 +1,6 @@
 name: MinecraftDB
-version: '0.4.0'
+version: '0.5.0'
+load: STARTUP
 main: io.github.minecraftdb.MinecraftDB
 api-version: '1.21.11'
 description: A book-backed key-value database with an optional authenticated REST API.

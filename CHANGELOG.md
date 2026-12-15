@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Dedicated void-world library with numbered table rooms, readable signs, walkways, lighting and ordered barrel positions.
+- Preview-first migration copies and verifies exact book items, values and versions before changing registrations. Source world and barrels remain recoverable.
+- Library teleport, safe login/respawn, fall recovery and structure protection.
+- Custom STARTUP world generator supports using the library as the main world.
+
 ## 0.4.0
 
 - Read-only integrity scan (`/mcdb check`, `GET /check`), reporting missing barrels, invalid books and duplicate keys without repairing data.
