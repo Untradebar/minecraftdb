@@ -31,14 +31,28 @@ public final class RestApiTest {
         }
         JsonObject root=new JsonObject(); root.add("records",records); return root.toString();
     }
+    /** Import apply runs as a job: 202, Location, then poll /jobs/{id} until it finishes. */
+    private static JsonObject applyJob(String path,String body) throws Exception {
+        var started=request("POST",path,body,true);
+        check(started.statusCode()==202,"apply returns 202, got "+started.statusCode()+": "+started.body());
+        String id=JsonParser.parseString(started.body()).getAsJsonObject().get("job_id").getAsString();
+        check(started.headers().firstValue("Location").orElse("").equals("/api/v1/jobs/"+id),"job Location header");
+        for(int i=0;i<200;i++) {
+            JsonObject job=json(request("GET","/api/v1/jobs/"+id,null,true));
+            String state=job.get("state").getAsString();
+            if(state.equals("done") || state.equals("failed")) return job;
+            Thread.sleep(10);
+        }
+        throw new AssertionError("job did not finish");
+    }
     private static void importExportTests() throws Exception {
         String root="/api/v1/tables/shop", imp=root+"/import";
         String payload=batch("zeta","Grüße 📚\nline two","alpha","{\"x\":1}");
         JsonObject preview=json(request("POST",imp,payload,true));
         check(!preview.get("apply").getAsBoolean() && preview.get("inserted").getAsInt()==2 && preview.get("can_apply").getAsBoolean(),"default import is preview");
         check(json(request("GET",root+"/export",null,true)).get("count").getAsInt()==0,"preview leaves data unchanged");
-        JsonObject applied=json(request("POST",imp+"?apply=true",payload,true));
-        check(applied.get("apply").getAsBoolean() && applied.get("inserted").getAsInt()==2,"apply inserts");
+        JsonObject applied=applyJob(imp+"?apply=true",payload);
+        check(applied.get("state").getAsString().equals("done") && applied.get("inserted").getAsInt()==2 && applied.get("total").getAsInt()==2,"apply inserts via job");
         var exported=request("GET",root+"/export",null,true);
         JsonObject export=json(exported);
         check(export.get("format").getAsString().equals("minecraftdb-export") && export.get("version").getAsInt()==1 && export.get("table").getAsString().equals("shop"),"export metadata");
@@ -47,19 +61,19 @@ public final class RestApiTest {
         JsonArray rows=export.getAsJsonArray("records");
         check(export.get("count").getAsInt()==2 && rows.get(0).getAsJsonObject().get("key").getAsString().equals("alpha") && rows.get(1).getAsJsonObject().get("key").getAsString().equals("zeta"),"export sorted");
         check(rows.get(1).getAsJsonObject().get("value").getAsString().equals("Grüße 📚\nline two"),"export exact Unicode value");
-        JsonObject skip=json(request("POST",imp+"?apply=true",batch("alpha","changed"),true));
+        JsonObject skip=applyJob(imp+"?apply=true",batch("alpha","changed"));
         check(skip.get("skipped").getAsInt()==1 && skip.get("updated").getAsInt()==0,"default duplicate policy skip");
         JsonObject original=json(request("GET",root+"/records/alpha",null,true));
         check(original.get("value").getAsString().equals("{\"x\":1}") && original.get("version").getAsInt()==1,"skip preserves value and version");
         JsonObject overwritePreview=json(request("POST",imp+"?overwrite=true",batch("alpha","changed"),true));
         check(overwritePreview.get("updated").getAsInt()==1,"overwrite preview counts update");
         check(json(request("GET",root+"/records/alpha",null,true)).equals(original),"overwrite preview does not mutate");
-        JsonObject overwrite=json(request("POST",imp+"?apply=true&overwrite=true",batch("alpha","changed"),true));
+        JsonObject overwrite=applyJob(imp+"?apply=true&overwrite=true",batch("alpha","changed"));
         check(overwrite.get("updated").getAsInt()==1 && overwrite.get("skipped").getAsInt()==0,"overwrite applied");
         JsonObject changed=json(request("GET",root+"/records/alpha",null,true));
         check(changed.get("value").getAsString().equals("changed") && changed.get("version").getAsInt()==2,"overwrite increments version");
         check(request("POST","/api/v1/tables/restore",null,true).statusCode()==201,"create restore table");
-        check(json(request("POST","/api/v1/tables/restore/import?apply=true",exported.body(),true)).get("inserted").getAsInt()==2,"export file imports without conversion");
+        check(applyJob("/api/v1/tables/restore/import?apply=true",exported.body()).get("inserted").getAsInt()==2,"export file imports without conversion");
         check(json(request("GET","/api/v1/tables/restore/export",null,true)).getAsJsonArray("records").equals(rows),"export import round trip records");
         for(String invalid:List.of("[]","{broken","{}","{\"records\":{}}","{\"records\":[null]}","{\"records\":[{\"key\":1,\"value\":\"v\"}]}","{\"records\":[{\"key\":\"x\",\"value\":null}]}","{\"records\":[{\"key\":\"x\",\"value\":\"v\",\"extra\":true}]}",batch("bad/key","v"),batch("same","a","same","b"),batch("big","x".repeat(16001)))) {
             check(request("POST",imp+"?apply=true",invalid,true).statusCode()==400,"invalid import rejected");
@@ -78,6 +92,10 @@ public final class RestApiTest {
             check(request("GET",endpoint,null,false).statusCode()==401,"new endpoint requires auth");
             check(request("POST",endpoint,null,true).statusCode()==405,"read endpoint requires GET");
         }
+        check(request("GET","/api/v1/jobs/ffff0000",null,true).statusCode()==404,"unknown job");
+        check(request("GET","/api/v1/jobs/NOT-HEX",null,true).statusCode()==404,"invalid job id");
+        check(request("POST","/api/v1/jobs/ffff0000",null,true).statusCode()==405,"jobs are read-only");
+        check(request("GET","/api/v1/jobs/ffff0000",null,false).statusCode()==401,"jobs require auth");
         check(request("GET",imp,null,true).statusCode()==405,"import requires POST");
         check(request("POST",imp,payload,false).statusCode()==401,"import requires auth");
         check(request("GET","/api/v1/tables/missing/export",null,true).statusCode()==404,"export missing table");
@@ -91,6 +109,7 @@ public final class RestApiTest {
         Map<String,Map<String,RestApi.Record>> data=new HashMap<>();
         data.put("test",new LinkedHashMap<>());
         Set<String> tables=new TreeSet<>(Set.of("test"));
+        Map<String,ImportJob> jobs=new HashMap<>();
         ExecutorService main=Executors.newSingleThreadExecutor(r -> new Thread(r,"test-world-thread"));
         RestApi.Database db=new RestApi.Database() {
             private Map<String,RestApi.Record> records;
@@ -124,15 +143,31 @@ public final class RestApiTest {
                 int free=27-records.size();
                 boolean fits=inserted<=free;
                 if(apply && !fits) throw new RestApi.ApiException(409,"table_full","Not enough free slots.");
-                if(apply) for(var e:incoming.entrySet()) {
-                    RestApi.Record previous=records.get(e.getKey());
-                    if(previous==null || overwrite) records.put(e.getKey(),new RestApi.Record(e.getKey(),e.getValue(),previous==null?1:previous.version()+1));
-                }
                 Map<String,Object> result=new LinkedHashMap<>();
+                if(apply) {
+                    String id=Long.toHexString(jobs.size()+0xabc000L);
+                    ImportJob job=new ImportJob(id,t,incoming,overwrite);
+                    Map<String,RestApi.Record> target=records;
+                    // Run the real job class in small batches against the mock table.
+                    while(!job.finished()) job.step(2,new ImportJob.Ops() {
+                        public Long version(String k) { RestApi.Record r=target.get(k); return r==null?null:r.version(); }
+                        public boolean hasFreeSlot() { return target.size()<27; }
+                        public void allocateBarrel() { throw new RestApi.ApiException(409,"table_full","Full."); }
+                        public void write(String k,String v,long next) { target.put(k,new RestApi.Record(k,v,next)); }
+                    });
+                    jobs.put(id,job);
+                    result.put("job_id",id); result.put("state","queued");
+                }
                 result.put("table",t); result.put("apply",apply); result.put("overwrite",overwrite);
                 result.put("inserted",inserted); result.put("updated",updated); result.put("skipped",skipped);
                 result.put("required_slots",inserted); result.put("free_slots",free); result.put("new_barrels",0); result.put("can_apply",fits);
                 return result;
+            }
+            public Map<String,Object> job(String id) {
+                RestApiTest.check(Thread.currentThread().getName().equals("test-world-thread"),"job world thread");
+                ImportJob job=jobs.get(id);
+                if(job==null) throw new RestApi.ApiException(404,"job_not_found","Unknown job.");
+                return job.snapshot();
             }
             public RestApi.Record get(String t,String k) { table(t); if(!records.containsKey(k)) throw new RestApi.ApiException(404,"record_not_found","Missing record."); return records.get(k); }
             public RestApi.Record put(String t,String k,String v,Long ifMatch,boolean ifNoneMatch) {
@@ -214,8 +249,8 @@ public final class RestApiTest {
             JsonObject unchanged=json(request("GET","/api/v1/tables/test/records/k0",null,true));
             check(unchanged.get("value").getAsString().equals("v") && unchanged.get("version").getAsInt()==1,"capacity preflight prevents partial overwrite");
             check(request("GET","/api/v1/tables/test/records/extra",null,true).statusCode()==404,"capacity failure inserts nothing");
-            check(json(request("POST",fullImport+"?apply=true",batch("k0","ignored"),true)).get("skipped").getAsInt()==1,"skip succeeds in full table");
-            check(json(request("POST",fullImport+"?apply=true&overwrite=true",batch("k0","replacement"),true)).get("updated").getAsInt()==1,"overwrite needs no extra slot");
+            check(applyJob(fullImport+"?apply=true",batch("k0","ignored")).get("skipped").getAsInt()==1,"skip succeeds in full table");
+            check(applyJob(fullImport+"?apply=true&overwrite=true",batch("k0","replacement")).get("updated").getAsInt()==1,"overwrite needs no extra slot");
             // Populate directly on the mock world thread, bypassing its 27-slot PUT capacity.
             main.submit(() -> {
                 tables.add("large");

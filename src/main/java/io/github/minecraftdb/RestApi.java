@@ -28,6 +28,8 @@ public final class RestApi implements AutoCloseable {
         Map<String, Object> check();
         /** Validated records. apply=false only previews. */
         Map<String, Object> importRecords(String table, LinkedHashMap<String, String> records, boolean apply, boolean overwrite);
+        /** Import job status by id. 404 job_not_found when unknown. */
+        Map<String, Object> job(String id);
     }
     public interface Dispatcher { Object call(Callable<Object> operation) throws Exception; }
     public static final class ApiException extends RuntimeException {
@@ -84,6 +86,13 @@ public final class RestApi implements AutoCloseable {
                     default -> throw new ApiException(404,"not_found","Unknown endpoint.");
                 }
             }
+            if (p[0].equals("jobs") && p.length==2) {
+                require(method,"GET",x);
+                String id=p[1];
+                if (!id.matches("[a-f0-9]{1,64}")) throw new ApiException(404,"job_not_found","Unknown or expired job.");
+                respond(x,200,dispatcher.call(() -> db.job(id)));
+                return;
+            }
             if (!p[0].equals("tables") || p.length<2) throw new ApiException(404,"not_found","Unknown endpoint.");
             String table=name(p[1]);
             if (p.length==2) {
@@ -120,7 +129,9 @@ public final class RestApi implements AutoCloseable {
                         for (String k:query.keySet()) if (!k.equals("apply") && !k.equals("overwrite"))
                             throw new ApiException(400,"invalid_query","Unknown import parameter: "+k+". Use apply, overwrite.");
                         LinkedHashMap<String,String> records=parseImport(body(x,MAX_IMPORT_BODY));
-                        respond(x,200,dispatcher.call(() -> db.importRecords(table,records,apply,overwrite)));
+                        Map<String,Object> result=(Map<String,Object>)dispatcher.call(() -> db.importRecords(table,records,apply,overwrite));
+                        if (result.containsKey("job_id")) x.getResponseHeaders().set("Location","/api/v1/jobs/"+result.get("job_id"));
+                        respond(x,result.containsKey("job_id")?202:200,result);
                     }
                     default -> throw new ApiException(404,"not_found","Unknown endpoint.");
                 }

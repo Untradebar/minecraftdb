@@ -62,6 +62,8 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         getConfig().addDefault("storage.spacing", 2);
         getConfig().addDefault("storage.row-length", 16);
         getConfig().addDefault("storage.max-barrels-per-table", 64);
+        getConfig().addDefault("import.batch-per-tick", 8);
+        getConfig().addDefault("import.save-world-after-job", false);
         getConfig().options().copyDefaults(true);
         if (getConfig().getString("rest.api-key", "").isBlank()) {
             byte[] secret = new byte[32];
@@ -77,6 +79,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(library, this);
         Bukkit.getScheduler().runTask(this, () -> { if (library.enabled()) library.world(); });
+        Bukkit.getScheduler().runTaskTimer(this, this::tickJobs, 1L, 1L);
         if (getConfig().getBoolean("rest.enabled")) {
             try {
                 rest = new RestApi(getConfig().getString("rest.host"), getConfig().getInt("rest.port"),
@@ -95,6 +98,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     @Override public void onDisable() {
         stopping = true;
         if (rest != null) rest.close();
+        for (ImportJob job : jobQueue) job.fail("Server stopped. Re-run the import: existing keys are skipped.");
     }
 
     // ---------- storage layout ----------
@@ -271,13 +275,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         if (s == null) {
             if (invs.size() >= getConfig().getInt("storage.max-barrels-per-table"))
                 throw new RestApi.ApiException(409, "table_full", "Table reached storage.max-barrels-per-table.");
-            Block b = allocateTableBarrel(table, invs.size());
-            List<String> list = new ArrayList<>(getConfig().getStringList("tables." + table + ".barrels"));
-            list.add(b.getX() + "," + b.getY() + "," + b.getZ());
-            getConfig().set("tables." + table + ".barrels", list);
-            protectedBlocks.add(id(b));
-            saveConfig();
-            s = new Slot(((Barrel) b.getState()).getInventory(), 0);
+            s = new Slot(inventory(addTableBarrel(table, invs.size())), 0);
         }
         s.inventory().setItem(s.index(), book);
         return new RestApi.Record(key, value, current + 1);
@@ -495,41 +493,119 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             probeTableCapacity(table, invs.size(), newBarrels);
         } catch (RestApi.ApiException e) { capacityError = e; }
         if (apply && capacityError != null) throw capacityError;
-        // Apply never trusts a previous preview. Recheck all current inventories and capacity on the world thread.
-        if (apply) {
-            invs = structuredInventories(table);
-            probeTableCapacity(table, invs.size(), newBarrels);
-            for (int n = 0; n < newBarrels; n++) {
-                Block block = allocateTableBarrel(table, invs.size());
-                List<String> locations = new ArrayList<>(getConfig().getStringList("tables." + table + ".barrels"));
-                locations.add(block.getX() + "," + block.getY() + "," + block.getZ());
-                getConfig().set("tables." + table + ".barrels", locations);
-                protectedBlocks.add(id(block));
-                invs.add(((Barrel) block.getState()).getInventory());
-                saveConfig();
-            }
-            Map<String, Slot> targets = slotMap(invs);
-            Deque<Slot> empty = new ArrayDeque<>();
-            for (Inventory inv : invs) for (int i = 0; i < inv.getSize(); i++) {
-                ItemStack item = inv.getItem(i);
-                if (item == null || item.getType().isAir()) empty.add(new Slot(inv, i));
-            }
-            for (var entry : input.entrySet()) {
-                Slot target = targets.get(entry.getKey());
-                if (target != null && !overwrite) continue;
-                long nextVersion = target == null ? 1 : version(record(target.inventory().getItem(target.index()))) + 1;
-                ItemStack book = buildBook(table, entry.getKey(), entry.getValue(), nextVersion);
-                if (target == null) target = empty.removeFirst();
-                target.inventory().setItem(target.index(), book);
-            }
-        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("table", table); out.put("apply", apply); out.put("overwrite", overwrite);
         out.put("inserted", inserted); out.put("updated", updated); out.put("skipped", skipped);
         out.put("required_slots", inserted); out.put("free_slots", free); out.put("new_barrels", newBarrels); out.put("can_apply", capacityError == null);
         if (capacityError != null) out.put("capacity_error", capacityError.getMessage());
+        if (apply) {
+            // The job re-evaluates every key when it reaches it, so interleaved writes are never overwritten by stale plans.
+            ImportJob job = new ImportJob(UUID.randomUUID().toString().replace("-", "").substring(0, 16), table, input, overwrite);
+            jobs.put(job.id, job);
+            jobQueue.add(job);
+            pruneJobs();
+            out.put("job_id", job.id); out.put("state", job.state().name()); out.put("status_url", "/api/v1/jobs/" + job.id);
+        }
         out.put("note", "No transaction guarantee. " + SCAN_NOTE);
         return out;
+    }
+
+    // ---------- import jobs ----------
+
+    private final Map<String, ImportJob> jobs = new LinkedHashMap<>();
+    private final ArrayDeque<ImportJob> jobQueue = new ArrayDeque<>();
+    private final Map<String, JobOps> jobOps = new HashMap<>();
+
+    private void pruneJobs() {
+        var it = jobs.values().iterator();
+        while (jobs.size() > 100 && it.hasNext()) if (it.next().finished()) it.remove();
+    }
+
+    private Map<String, Object> job(String id) {
+        ImportJob job = jobs.get(id);
+        if (job == null) throw new RestApi.ApiException(404, "job_not_found", "Unknown or expired job.");
+        return job.snapshot();
+    }
+
+    /** Runs every tick: a small batch of the oldest queued import. */
+    private void tickJobs() {
+        ImportJob job = jobQueue.peekFirst();
+        if (job == null) return;
+        JobOps ops = jobOps.computeIfAbsent(job.id, k -> new JobOps(job.table));
+        job.step(Math.max(1, getConfig().getInt("import.batch-per-tick", 8)), ops);
+        if (!job.finished()) return;
+        jobQueue.pollFirst();
+        jobOps.remove(job.id);
+        if (getConfig().getBoolean("import.save-world-after-job", false) && !ops.blocks.isEmpty()) ops.blocks.get(0).getWorld().save();
+        getLogger().info("Import job " + job.id + " " + job.state() + ": " + JSON.toJson(job.snapshot()));
+    }
+
+    /** Job-local slot map, built once per job and verified before every write. */
+    private final class JobOps implements ImportJob.Ops {
+        final String table;
+        List<Block> blocks = new ArrayList<>();
+        Map<String, int[]> slots;
+        Deque<int[]> free;
+        JobOps(String table) { this.table = table; }
+        void load() {
+            List<Inventory> invs = structuredInventories(table);
+            blocks = barrels(table);
+            slots = new HashMap<>(); free = new ArrayDeque<>();
+            for (int b = 0; b < invs.size(); b++) for (int i = 0; i < invs.get(b).getSize(); i++) {
+                BookMeta meta = record(invs.get(b).getItem(i));
+                if (meta != null) slots.put(meta.getTitle(), new int[] {b, i});
+                else free.add(new int[] {b, i});
+            }
+        }
+        ItemStack item(int[] p) { return inventory(blocks.get(p[0])).getItem(p[1]); }
+        public Long version(String key) {
+            if (slots == null) load();
+            int[] p = slots.get(key);
+            BookMeta meta = p == null ? null : record(item(p));
+            if (p != null && (meta == null || !key.equals(meta.getTitle()))) { load(); p = slots.get(key); meta = p == null ? null : record(item(p)); }
+            return meta == null ? null : MinecraftDB.this.version(meta);
+        }
+        public boolean hasFreeSlot() {
+            if (slots == null) load();
+            while (!free.isEmpty()) {
+                ItemStack item = item(free.peekFirst());
+                if (item == null || item.getType().isAir()) return true;
+                free.pollFirst();
+            }
+            return false;
+        }
+        public void allocateBarrel() {
+            if (blocks.size() >= getConfig().getInt("storage.max-barrels-per-table"))
+                throw new RestApi.ApiException(409, "table_full", "Table reached storage.max-barrels-per-table.");
+            Block block = addTableBarrel(table, blocks.size());
+            blocks.add(block);
+            for (int i = 0; i < SLOTS; i++) free.add(new int[] {blocks.size() - 1, i});
+        }
+        public void write(String key, String value, long nextVersion) {
+            ItemStack book = buildBook(table, key, value, nextVersion);
+            int[] p = slots.get(key);
+            if (p == null) p = free.pollFirst();
+            if (p == null) throw new IllegalStateException("No free slot.");
+            inventory(blocks.get(p[0])).setItem(p[1], book);
+            slots.put(key, p);
+        }
+    }
+
+    private Inventory inventory(Block block) {
+        if (!(block.getState(false) instanceof Barrel barrel))
+            throw new RestApi.ApiException(409, "barrel_missing", "A table barrel is missing at " + block.getX() + " " + block.getY() + " " + block.getZ() + ".");
+        return barrel.getInventory();
+    }
+
+    /** Places and registers one more barrel for a table. */
+    private Block addTableBarrel(String table, int index) {
+        Block block = allocateTableBarrel(table, index);
+        List<String> locations = new ArrayList<>(getConfig().getStringList("tables." + table + ".barrels"));
+        locations.add(block.getX() + "," + block.getY() + "," + block.getZ());
+        getConfig().set("tables." + table + ".barrels", locations);
+        protectedBlocks.add(id(block));
+        saveConfig();
+        return block;
     }
 
     private boolean libraryTable(String table) {
@@ -698,6 +774,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             public Map<String, Object> importRecords(String table, LinkedHashMap<String, String> records, boolean apply, boolean overwrite) {
                 return MinecraftDB.this.importRecords(table, records, apply, overwrite);
             }
+            public Map<String, Object> job(String id) { return MinecraftDB.this.job(id); }
             public List<String> tables() { return tableNames(); }
             public int createTable(String table) { MinecraftDB.this.createTable(table); return 1; }
             public List<String> keys(String table) { return MinecraftDB.this.keys(table); }
@@ -848,6 +925,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                     saveConfig();
                     sender.sendMessage("Dropped empty table " + t + " and removed its barrels.");
                 }
+                case "job" -> { exact(args, 2); sender.sendMessage(JSON.toJson(job(args[1]))); }
                 case "tables" -> { exact(args, 1); sender.sendMessage("Tables: " + tableNames()); }
                 case "where" -> {
                     exact(args, 2);
@@ -898,6 +976,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb library clear-old [apply] (remove the retired row layout after migration)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default)");
+        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb library clear-old [apply] (remove the retired row layout after migration)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default, apply runs as a background job)\n/mcdb job <id>");
     }
 }
