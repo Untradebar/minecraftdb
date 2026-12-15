@@ -707,6 +707,10 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         try {
             switch (args[0].toLowerCase(Locale.ROOT)) {
                 case "library" -> {
+                    if (args.length == 2 && args[1].equalsIgnoreCase("rebuild")) {
+                        sender.sendMessage("Library decoration rebuilt for " + library.rebuild() + " room(s). Barrels untouched.");
+                        return true;
+                    }
                     exact(args, 1);
                     Location spawn = library.spawn();
                     if (sender instanceof Player p) p.teleport(spawn);
@@ -826,6 +830,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default)");
+        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> (empty tables only)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default)");
     }
 }

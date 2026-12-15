@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- Redesigned void library: dark oak bookshelf rows around the barrels, glowing signs per shelf, lanterns and shroomlights, red carpets, reading corners and a closed lobby corridor without fence gates.
+- Existing rooms are restyled once on startup. `/mcdb library rebuild` reapplies the style. Barrels and free barrel slots are never touched.
+- Library stays at night for a nicer view, spawn now faces down the corridor.
+
 ## 0.5.0
 
 - Dedicated void-world library with numbered table rooms, readable signs, walkways, lighting and ordered barrel positions.

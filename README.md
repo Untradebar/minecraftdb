@@ -44,7 +44,7 @@ cd minecraftdb
 mvn clean package
 ```
 
-Copy `target/minecraftdb-0.5.0.jar` into your Paper server's `plugins/` directory, then restart. Use a disposable test world first. The clone URL requires access while the repository is private.
+Copy `target/minecraftdb-0.5.1.jar` into your Paper server's `plugins/` directory, then restart. Use a disposable test world first.
 
 ### 2. Create your first table
 
