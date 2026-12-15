@@ -8,12 +8,13 @@ The API is optional and disabled by default. See the [README](../README.md) for 
 | --- | --- | --- |
 | GET | `/health` | `{"status":"ok"}` (HTTP listener health only) |
 | GET | `/tables` | `{"tables":["customers"]}` |
+| POST | `/tables/{table}` | Creates table, places barrel automatically. 201 `{"table":"customers"}`, 409 if it exists |
 | GET | `/tables/{table}/records` | `{"keys":["ada"]}` |
-| GET | `/tables/{table}/records/{key}` | `{"key":"ada","value":"hello"}` |
-| PUT | `/tables/{table}/records/{key}` | Body `{"value":"hello"}`, returns the saved key/value, status 200 |
-| DELETE | `/tables/{table}/records/{key}` | Status 204 with no body |
+| GET | `/tables/{table}/records/{key}` | `{"key":"ada","value":"hello","version":3}` plus `ETag: "3"` |
+| PUT | `/tables/{table}/records/{key}` | Body `{"value":"hello"}`, returns saved record with new version/ETag. Optional `If-Match: "3"` or `*`, or `If-None-Match: *` |
+| DELETE | `/tables/{table}/records/{key}` | 204. Optional `If-Match: "3"` |
 
-Tables must first be registered in-game using `/mcdb create customers` while looking at an empty barrel. Names and keys use `[a-zA-Z0-9_-]{1,24}` and are case sensitive. PUT is an upsert. There is no REST endpoint that places blocks or registers barrels.
+Tables are created with POST or `/mcdb create`. When all barrels of a table are full, another barrel is placed automatically up to `storage.max-barrels-per-table`. Names and keys use `[a-zA-Z0-9_-]{1,24}` and are case sensitive. PUT is an upsert unless you send a precondition.
 
 Values are strings, including when you store serialized JSON. Nested JSON values are not accepted. The JSON body must contain exactly one `value` string field. Maximum body size: 128 KiB. Book capacity: 100 pages, 160 UTF-16 code units per page, with surrogate pairs kept together.
 
@@ -63,7 +64,8 @@ Errors use `{"error":{"code":"record_not_found","message":"Record not found."}}`
 | 401 | Missing or incorrect bearer key |
 | 404 | Unknown route, table or record |
 | 405 | Unsupported method, see `Allow` header |
-| 409 | Full barrel, duplicate record key, missing barrel or unloaded world |
+| 409 | Table exists, max barrels reached, duplicate key, missing barrel, unloaded world, storage area full |
+| 412 | `If-Match` / `If-None-Match` failed, someone else changed the record |
 | 413 | Request exceeds the 128 KiB HTTP body limit |
 | 503 | Server stopping, scheduler timeout or unexpected storage failure |
 

@@ -11,26 +11,36 @@ public final class RestApiTest {
     private static HttpClient client;
     private static String base;
     private static int checks;
-    private static HttpResponse<String> request(String method,String path,String body,boolean auth) throws Exception {
+    private static HttpResponse<String> request(String method,String path,String body,boolean auth,String... headers) throws Exception {
         var b=HttpRequest.newBuilder(URI.create(base+path)).timeout(java.time.Duration.ofSeconds(10));
+        for(int i=0;i<headers.length;i+=2) b.header(headers[i],headers[i+1]);
         if(auth) b.header("Authorization","Bearer "+TOKEN);
         if(body!=null) b.header("Content-Type","application/json");
         return client.send(b.method(method,body==null?HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(body)).build(),HttpResponse.BodyHandlers.ofString());
     }
     private static void check(boolean ok,String message) { checks++; if(!ok) throw new AssertionError(message); }
     public static void main(String[] args) throws Exception {
-        Map<String,String> records=new HashMap<>();
+        Map<String,RestApi.Record> records=new HashMap<>();
+        Set<String> tables=new TreeSet<>(Set.of("test"));
         ExecutorService main=Executors.newSingleThreadExecutor(r -> new Thread(r,"test-world-thread"));
         RestApi.Database db=new RestApi.Database() {
             private void table(String name) {
                 check(Thread.currentThread().getName().equals("test-world-thread"),"world thread confinement");
-                if(!name.equals("test")) throw new RestApi.ApiException(404,"table_not_found","Unknown table.");
+                if(!tables.contains(name)) throw new RestApi.ApiException(404,"table_not_found","Unknown table.");
             }
-            public List<String> tables() { table("test"); return List.of("test"); }
+            public List<String> tables() { return List.copyOf(tables); }
+            public int createTable(String t) { if(!tables.add(t)) throw new RestApi.ApiException(409,"table_exists","Exists."); return 1; }
             public List<String> keys(String t) { table(t); return records.keySet().stream().sorted().toList(); }
-            public String get(String t,String k) { table(t); if(!records.containsKey(k)) throw new RestApi.ApiException(404,"record_not_found","Missing record."); return records.get(k); }
-            public void put(String t,String k,String v) { table(t); if(!records.containsKey(k) && records.size()>=27) throw new RestApi.ApiException(409,"table_full","Full."); records.put(k,v); }
-            public void delete(String t,String k) { get(t,k); records.remove(k); }
+            public RestApi.Record get(String t,String k) { table(t); if(!records.containsKey(k)) throw new RestApi.ApiException(404,"record_not_found","Missing record."); return records.get(k); }
+            public RestApi.Record put(String t,String k,String v,Long ifMatch,boolean ifNoneMatch) {
+                table(t);
+                RestApi.Record cur=records.get(k);
+                if(ifNoneMatch && cur!=null) throw new RestApi.ApiException(412,"precondition_failed","Exists.");
+                if(ifMatch!=null && (cur==null || (ifMatch>=0 && ifMatch!=cur.version()))) throw new RestApi.ApiException(412,"precondition_failed","Changed.");
+                if(cur==null && records.size()>=27) throw new RestApi.ApiException(409,"table_full","Full.");
+                RestApi.Record r=new RestApi.Record(k,v,cur==null?1:cur.version()+1); records.put(k,r); return r;
+            }
+            public void delete(String t,String k,Long ifMatch) { RestApi.Record cur=get(t,k); if(ifMatch!=null && ifMatch>=0 && ifMatch!=cur.version()) throw new RestApi.ApiException(412,"precondition_failed","Changed."); records.remove(k); }
         };
         try (RestApi api=new RestApi("127.0.0.1",0,TOKEN,db,op -> {
             try { return main.submit(op).get(2,TimeUnit.SECONDS); }
@@ -50,6 +60,22 @@ public final class RestApiTest {
             check(request("GET",path,null,true).statusCode()==404,"missing record");
             check(request("GET","/api/v1/tables/missing/records",null,true).statusCode()==404,"missing table");
             check(request("GET","/api/v1/tables/test/records/bad%2Fname",null,true).statusCode()==400,"encoded slash invalid");
+            // auto table creation
+            check(request("POST","/api/v1/tables/shop",null,true).statusCode()==201,"create table");
+            check(request("POST","/api/v1/tables/shop",null,true).statusCode()==409,"duplicate table");
+            check(request("GET","/api/v1/tables",null,true).body().contains("shop"),"created table listed");
+            // optimistic concurrency
+            String c="/api/v1/tables/test/records/counter";
+            var first=request("PUT",c,"{\"value\":\"1\"}",true,"If-None-Match","*");
+            check(first.statusCode()==200 && first.headers().firstValue("ETag").orElse("").equals("\"1\""),"create-only with ETag 1");
+            check(request("PUT",c,"{\"value\":\"x\"}",true,"If-None-Match","*").statusCode()==412,"create-only rejects existing");
+            check(request("PUT",c,"{\"value\":\"2\"}",true,"If-Match","\"1\"").body().contains("\"version\":2"),"matching version updates");
+            check(request("PUT",c,"{\"value\":\"lost\"}",true,"If-Match","\"1\"").statusCode()==412,"stale version rejected");
+            check(request("GET",c,null,true).body().contains("\"value\":\"2\""),"lost update prevented");
+            check(request("PUT",c,"{\"value\":\"3\"}",true,"If-Match","bogus").statusCode()==400,"invalid If-Match");
+            check(request("PUT","/api/v1/tables/test/records/nope","{\"value\":\"3\"}",true,"If-Match","*").statusCode()==412,"If-Match star needs record");
+            check(request("DELETE",c,null,true,"If-Match","\"1\"").statusCode()==412,"stale delete rejected");
+            check(request("DELETE",c,null,true,"If-Match","\"2\"").statusCode()==204,"versioned delete");
             check(request("POST",path,"{}",true).statusCode()==405,"wrong method");
             for(String invalid:List.of("[]","{broken","{\"value\":12}","{\"value\":null}","{\"value\":{}}","{\"value\":\"x\",\"extra\":true}","{\"value\":\""+"a".repeat(16001)+"\"}"))
                 check(request("PUT",path,invalid,true).statusCode()==400,"invalid body rejected");
@@ -63,6 +89,6 @@ public final class RestApiTest {
             var response=request("GET","/api/v1/tables",null,true);
             check(response.statusCode()==503 && response.body().contains("unavailable"),"unavailable maps to 503");
         }
-        System.out.println("RestApi: all "+checks+" checks passed (real HTTP, authentication, CRUD, Unicode, limits, thread confinement, failure mapping).");
+        System.out.println("RestApi: all "+checks+" checks passed (real HTTP, authentication, CRUD, table creation, ETag concurrency, Unicode, limits, thread confinement, failure mapping).");
     }
 }

@@ -11,12 +11,15 @@ import java.util.concurrent.*;
 
 /** HTTP transport. The supplied dispatcher owns thread confinement of the database. */
 public final class RestApi implements AutoCloseable {
+    public record Record(String key, String value, long version) {}
     public interface Database {
         List<String> tables();
+        int createTable(String table);
         List<String> keys(String table);
-        String get(String table, String key);
-        void put(String table, String key, String value);
-        void delete(String table, String key);
+        Record get(String table, String key);
+        /** ifMatch: null unconditional, -1 must exist, n must equal current version. */
+        Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch);
+        void delete(String table, String key, Long ifMatch);
     }
     public interface Dispatcher { Object call(Callable<Object> operation) throws Exception; }
     public static final class ApiException extends RuntimeException {
@@ -59,13 +62,20 @@ public final class RestApi implements AutoCloseable {
             String method=x.getRequestMethod();
             if (raw.equals("/api/v1/health")) { require(method,"GET",x); respond(x,200,Map.of("status","ok")); return; }
             if (raw.equals("/api/v1/tables")) { require(method,"GET",x); respond(x,200,dispatcher.call(() -> Map.of("tables",db.tables()))); return; }
+            if (p.length==5 && p[1].equals("api") && p[2].equals("v1") && p[3].equals("tables")) {
+                require(method,"POST",x);
+                String t=name(p[4]);
+                dispatcher.call(() -> db.createTable(t));
+                respond(x,201,Map.of("table",t));
+                return;
+            }
             if (p.length<6 || !p[1].equals("api") || !p[2].equals("v1") || !p[3].equals("tables") || !p[5].equals("records") || p.length>7)
                 throw new ApiException(404,"not_found","Unknown endpoint.");
             String table=name(p[4]);
             if (p.length==6) { require(method,"GET",x); respond(x,200,dispatcher.call(() -> Map.of("keys",db.keys(table)))); return; }
             String key=name(p[6]);
             switch(method) {
-                case "GET" -> respond(x,200,dispatcher.call(() -> Map.of("key",key,"value",db.get(table,key))));
+                case "GET" -> record(x,200,(Record)dispatcher.call(() -> db.get(table,key)));
                 case "PUT" -> {
                     String type=x.getRequestHeaders().getFirst("Content-Type");
                     if (type==null || !type.split(";",2)[0].trim().equalsIgnoreCase("application/json"))
@@ -82,15 +92,37 @@ public final class RestApi implements AutoCloseable {
                         value=v.getAsString();
                         BookCodec.encode(value);
                     } catch (RuntimeException e) { throw new ApiException(400,"invalid_value","Expected {\"value\":\"text\"}, within 100 book pages."); }
-                    respond(x,200,dispatcher.call(() -> { db.put(table,key,value); return Map.of("key",key,"value",value); }));
+                    Long ifMatch=ifMatch(x);
+                    boolean ifNoneMatch=ifNoneMatch(x);
+                    record(x,200,(Record)dispatcher.call(() -> db.put(table,key,value,ifMatch,ifNoneMatch)));
                 }
-                case "DELETE" -> { dispatcher.call(() -> { db.delete(table,key); return null; }); x.sendResponseHeaders(204,-1); }
+                case "DELETE" -> { Long ifMatch=ifMatch(x); dispatcher.call(() -> { db.delete(table,key,ifMatch); return null; }); x.sendResponseHeaders(204,-1); }
                 default -> { x.getResponseHeaders().set("Allow","GET, PUT, DELETE"); throw new ApiException(405,"method_not_allowed","Use GET, PUT or DELETE."); }
             }
         } catch (ApiException e) { error(x,e.status,e.code,e.getMessage()); }
         catch (IllegalArgumentException e) { error(x,400,"invalid_request",e.getMessage()); }
         catch (Exception e) { error(x,503,"unavailable","Database unavailable. A timed-out write may already have completed; read before retrying."); }
         finally { x.close(); }
+    }
+    private static void record(HttpExchange x,int status,Record r) throws IOException {
+        x.getResponseHeaders().set("ETag","\""+r.version()+"\"");
+        respond(x,status,Map.of("key",r.key(),"value",r.value(),"version",r.version()));
+    }
+    private static Long ifMatch(HttpExchange x) {
+        String h=x.getRequestHeaders().getFirst("If-Match");
+        if (h==null) return null;
+        h=h.trim();
+        if (h.equals("*")) return -1L;
+        if (h.startsWith("W/")) h=h.substring(2);
+        if (h.length()>=2 && h.startsWith("\"") && h.endsWith("\"")) h=h.substring(1,h.length()-1);
+        try { long v=Long.parseLong(h); if (v<1) throw new NumberFormatException(); return v; }
+        catch (NumberFormatException e) { throw new ApiException(400,"invalid_precondition","If-Match must be an ETag like \"3\" or *."); }
+    }
+    private static boolean ifNoneMatch(HttpExchange x) {
+        String h=x.getRequestHeaders().getFirst("If-None-Match");
+        if (h==null) return false;
+        if (h.trim().equals("*")) return true;
+        throw new ApiException(400,"invalid_precondition","If-None-Match only supports *.");
     }
     private static String name(String raw) {
         try { return BookCodec.name(URLDecoder.decode(raw,StandardCharsets.UTF_8)); }

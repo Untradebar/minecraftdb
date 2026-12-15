@@ -1,4 +1,4 @@
-# MinecraftDB 0.2.0
+# MinecraftDB 0.3.0
 
 **NoSQL? No. Just books. Now with HTTP.**
 
@@ -29,19 +29,30 @@ A public GitHub repository has **not yet been created**. There is no public clon
 
 ## Your first barrel-shaped database
 
-Place an empty barrel, look at it from within six blocks, and run in Minecraft chat:
+No barrel placing needed. In chat or console:
 
 ```text
-/mcdb create customers
+/mcdb create customers        # a barrel appears in the sky storage grid
+/mcdb where customers         # coordinates, go visit your data
 /mcdb put customers customer_001 {"name":"Ada","city":"Berlin"}
 /mcdb get customers customer_001
 /mcdb list customers
-/mcdb tables
+/mcdb drop customers          # only when empty, removes the barrels
 ```
 
-`/mcdb put` replaces an existing record with the same key. `/mcdb delete customers customer_001` removes it. Open the barrel to inspect the book, then return it to the same barrel. The console can run database commands except `create`.
+When a table's barrels are full, the next barrel is placed automatically (default limit 64 barrels = 1728 records per table). Barrels are only placed into air in the configured `storage` grid (default: 8 blocks below build limit, 64 blocks from spawn). Prefer your own barrel? `/mcdb adopt <table>` while looking at an empty one.
 
-**Tables must be created in-game with `/mcdb create`.** REST cannot create a table or place a barrel.
+Database barrels are protected: no breaking, no explosions, no fire, no hoppers, and the inventory is read-only (only `minecraftdb.admin` may look). Other plugins writing blocks directly can still bypass this.
+
+## Concurrency
+
+Every record has a version stored in the book's persistent data. Reads return it as `version` and `ETag`. Send `If-Match: "3"` on PUT/DELETE to reject stale writes with **412**, or `If-None-Match: *` for create-only.
+
+## Legacy notes
+
+Tables from 0.1/0.2 (one manually placed barrel) are migrated automatically on startup and keep working. `/mcdb put` replaces an existing record with the same key. `/mcdb delete customers customer_001` removes it. Database barrels are read-only in the inventory UI, so inspect books there without moving them.
+
+**Tables can be created in-game, from the console, or via `POST /api/v1/tables/{table}`.**
 
 ## Optional REST API
 
@@ -91,7 +102,7 @@ Values are **strings**. JSON may be stored *inside* a string, but `{"value":{"na
 
 ## Honest limits, before you fire your DBA
 
-- **27 records per barrel/table.** One record occupies one slot. Lookups scan those slots, not a database index.
+- **27 records per barrel**, tables grow into more barrels automatically. Lookups scan slots, there is no index.
 - Table names and keys are case-sensitive and use 1–24 ASCII letters, digits, underscores, or hyphens.
 - Each value fits at most **100 pages of 160 UTF-16 code units each**. Supplementary characters such as many emoji use two code units. Page splitting can reduce usable capacity. This is not a 16,000-byte guarantee.
 - Values are opaque strings, not validated JSON. Chat commands may normalize spaces and have Minecraft's command-length limit. REST avoids chat input limits, not book capacity limits.
