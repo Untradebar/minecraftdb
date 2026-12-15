@@ -1,1 +1,0 @@
-BookCodec: all tests passed (round-trip, Unicode, limits, keys).
