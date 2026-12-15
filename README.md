@@ -88,11 +88,18 @@ For remote access use a TLS reverse proxy with access controls and limits. Do no
 
 ## A walkable void library
 
-Turn your database into a building: each table gets a numbered room, clear walkways, lighting and neatly arranged barrels in an empty world. `/mcdb migrate-library` previews the move, `/mcdb migrate-library apply` copies and verifies the books, and `/mcdb library` takes you there. [Migration and dedicated-server setup](docs/VOID_LIBRARY.md).
+<p align="center"><img src="docs/images/library-exterior.jpg" alt="The library rotunda with its copper dome, seen from above" width="49%"> <img src="docs/images/library-dome.jpg" alt="Inside the rotunda under the dome" width="49%"></p>
+<p align="center"><img src="docs/images/library-hall.jpg" alt="Quartz colonnade in the entrance hall" width="32%"> <img src="docs/images/library-room-door.jpg" alt="Labeled doorway into a table room" width="32%"> <img src="docs/images/library-room.jpg" alt="A table room with barrel shelves and a lectern" width="32%"></p>
+<p align="center"><img src="docs/images/barrel-books.jpg" alt="A table barrel full of record books" width="32%"> <img src="docs/images/book-cover.jpg" alt="Cover page of a record book" width="32%"> <img src="docs/images/book-formatted.jpg" alt="Formatted JSON page inside a record book" width="32%"></p>
+
+Turn your database into a building: a domed rotunda with twelve table rooms per floor, labeled doorways and barrels neatly shelved along the walls, in an empty world. `/mcdb migrate-library` previews the move, `/mcdb migrate-library apply` copies and verifies the books, and `/mcdb library` takes you there. [Migration and dedicated-server setup](docs/VOID_LIBRARY.md).
 
 ## The demo: a window into your barrels
 
-The [official demo](demo/README.md) is a small **read-only local web client**. Browse tables, search records, turn book pages, inspect statistics and download JSON exports.
+<p align="center"><img src="docs/images/dashboard-overview.jpg" alt="Dashboard with statistics and a clickable floor plan of the library" width="62%"> <img src="docs/images/dashboard-mobile.jpg" alt="Dashboard on a phone" width="22%"></p>
+<p align="center"><img src="docs/images/dashboard-book.jpg" alt="Reading a record as a book in the dashboard" width="85%"></p>
+
+The [official demo](demo/README.md) is a small **read-only local web client**. Browse tables on a clickable floor plan of the library, search records, turn book pages, inspect statistics and download JSON exports. It works on phones too.
 
 ```sh
 # MCDB_API_KEY must already be set, or use MCDB_API_KEY_FILE.
