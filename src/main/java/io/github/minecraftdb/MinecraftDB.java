@@ -209,7 +209,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         Set<String> seen = new HashSet<>();
         for (Block b : barrels(table)) {
             if (!seen.add(id(b))) throw new RestApi.ApiException(409, "duplicate_barrel", "A barrel is registered more than once.");
-            if (!(b.getState() instanceof Barrel barrel)) throw new RestApi.ApiException(409, "barrel_missing", "A table barrel is missing at " + b.getX() + " " + b.getY() + " " + b.getZ() + ".");
+            if (!(b.getState(false) instanceof Barrel barrel)) throw new RestApi.ApiException(409, "barrel_missing", "A table barrel is missing at " + b.getX() + " " + b.getY() + " " + b.getZ() + ".");
             out.add(barrel.getInventory());
         }
         return out;
@@ -239,7 +239,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private RestApi.Record get(String table, String key) {
-        Slot s = find(validatedInventories(table), key);
+        Slot s = find(structuredInventories(table), key);
         if (s == null) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
         BookMeta meta = record(s.inventory().getItem(s.index()));
         return new RestApi.Record(key, value(meta), version(meta));
@@ -247,7 +247,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
 
     private List<String> keys(String table) {
         List<String> keys = new ArrayList<>();
-        for (Inventory inv : validatedInventories(table)) for (ItemStack item : inv.getContents()) {
+        for (Inventory inv : structuredInventories(table)) for (ItemStack item : inv.getContents()) {
             BookMeta meta = record(item);
             if (meta != null) keys.add(meta.getTitle());
         }
@@ -258,7 +258,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     private RestApi.Record put(String table, String key, String value, Long ifMatch, boolean ifNoneMatch) {
         BookCodec.name(key);
         BookCodec.encode(value);
-        List<Inventory> invs = validatedInventories(table);
+        List<Inventory> invs = structuredInventories(table);
         Slot s = find(invs, key);
         long current = s == null ? 0 : version(record(s.inventory().getItem(s.index())));
         if (ifNoneMatch && s != null) throw new RestApi.ApiException(412, "precondition_failed", "Record already exists.");
@@ -300,7 +300,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private void delete(String table, String key, Long ifMatch) {
-        Slot s = find(validatedInventories(table), key);
+        Slot s = find(structuredInventories(table), key);
         if (s == null) throw new RestApi.ApiException(404, "record_not_found", "Record not found.");
         long current = version(record(s.inventory().getItem(s.index())));
         if (ifMatch != null && ifMatch >= 0 && ifMatch != current)
@@ -319,30 +319,65 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         return BookLayout.extract(meta.getPages(), start, count);
     }
 
-    private void validateRecord(ItemStack item, BookMeta meta) {
+    /** Cheap structural check: item kind, title, amount, version and page-range metadata. Never decodes the value. */
+    private void validateStructure(ItemStack item, BookMeta meta) {
         if (meta == null) throw new RestApi.ApiException(409, "foreign_item", "Foreign item in table. Nothing was removed.");
         try {
             BookCodec.name(meta.getTitle());
-            if (item.getAmount() != 1 || version(meta) < 1 || version(meta) == Long.MAX_VALUE
-                    || meta.getPageCount() < 1 || meta.getPageCount() > BookLayout.MAX_BOOK_PAGES)
+            long version = version(meta);
+            int pages = meta.getPageCount();
+            if (item.getAmount() != 1 || version < 1 || version == Long.MAX_VALUE || pages < 1 || pages > BookLayout.MAX_BOOK_PAGES)
                 throw new IllegalStateException("Invalid book metadata.");
-            BookCodec.encode(value(meta));
+            var pdc = meta.getPersistentDataContainer();
+            Integer start = pdc.get(dataStartKey, PersistentDataType.INTEGER), count = pdc.get(dataCountKey, PersistentDataType.INTEGER);
+            if (pdc.has(dataStartKey) != (start != null) || pdc.has(dataCountKey) != (count != null) || (start == null) != (count == null)
+                    || start != null && (start < 0 || count < 1 || start > pages || count > pages - start))
+                throw new IllegalStateException("Invalid layout metadata.");
         } catch (RuntimeException e) {
             throw new RestApi.ApiException(409, "invalid_book", "Invalid record book: " + meta.getTitle());
         }
     }
 
-    private List<Inventory> validatedInventories(String table) {
+    /** Full check: structure plus decode and re-encode of the value. Used by /check, migration and index building only. */
+    private String validateRecord(ItemStack item, BookMeta meta) {
+        validateStructure(item, meta);
+        try {
+            String value = value(meta);
+            BookCodec.encode(value);
+            return value;
+        } catch (RuntimeException e) {
+            throw new RestApi.ApiException(409, "invalid_book", "Invalid record book: " + meta.getTitle());
+        }
+    }
+
+    /** Fully validated inventories (decodes every value). Only for check, migration and other explicit maintenance. */
+    private List<Inventory> validatedInventories(String table) { return scanInventories(table, true); }
+
+    /** Structurally validated inventories. Values are not decoded. */
+    private List<Inventory> structuredInventories(String table) { return scanInventories(table, false); }
+
+    private List<Inventory> scanInventories(String table, boolean full) {
         List<Inventory> invs = inventories(table);
         if (invs.isEmpty()) throw new RestApi.ApiException(409, "barrel_missing", "Table has no registered barrels.");
         Set<String> seen = new HashSet<>();
         for (Inventory inv : invs) for (ItemStack item : inv.getContents()) {
             if (item == null || item.getType().isAir()) continue;
             BookMeta meta = record(item);
-            validateRecord(item, meta);
+            if (full) validateRecord(item, meta); else validateStructure(item, meta);
             if (!seen.add(meta.getTitle())) throw new RestApi.ApiException(409, "duplicate_key", "Duplicate record key: " + meta.getTitle());
         }
         return invs;
+    }
+
+    /** One pass over the table: key to slot. Replaces repeated find() calls. */
+    private Map<String, Slot> slotMap(List<Inventory> invs) {
+        Map<String, Slot> out = new HashMap<>();
+        for (Inventory inv : invs) for (int i = 0; i < inv.getSize(); i++) {
+            BookMeta meta = record(inv.getItem(i));
+            if (meta != null && out.put(meta.getTitle(), new Slot(inv, i)) != null)
+                throw new RestApi.ApiException(409, "duplicate_key", "Duplicate record key: " + meta.getTitle());
+        }
+        return out;
     }
 
     private Map<String, Object> check() {
@@ -399,7 +434,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             totals.put("tables", all.size());
             return Map.of("tables", all, "totals", totals, "scanned_at", scannedAt, "note", SCAN_NOTE);
         }
-        List<Inventory> invs = validatedInventories(table);
+        List<Inventory> invs = structuredInventories(table);
         long records = 0, pages = 0, characters = 0, slots = 0;
         for (Inventory inv : invs) {
             slots += inv.getSize();
@@ -440,27 +475,17 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         BookCodec.name(table);
         if (records == null || records.size() > RestApi.MAX_IMPORT_RECORDS) throw new IllegalArgumentException("Invalid import record count.");
         LinkedHashMap<String, String> input = new LinkedHashMap<>(records);
-        // Validate even skipped values before any world/config write.
-        for (var entry : input.entrySet()) { BookCodec.name(entry.getKey()); BookCodec.encode(entry.getValue()); }
-        List<Inventory> invs = validatedInventories(table);
-        Set<String> existing = new HashSet<>();
+        // Values were validated (encode) by RestApi.parseImport off the server thread. Only cheap key checks here.
+        for (var entry : input.entrySet()) { BookCodec.name(entry.getKey()); if (entry.getValue() == null) throw new IllegalArgumentException("Missing value."); }
+        List<Inventory> invs = structuredInventories(table);
+        Map<String, Slot> existing = slotMap(invs);
         int free = 0;
-        for (Inventory inv : invs) for (ItemStack item : inv.getContents()) {
-            if (item == null || item.getType().isAir()) free++;
-            else existing.add(record(item).getTitle());
-        }
+        for (Inventory inv : invs) for (ItemStack item : inv.getContents()) if (item == null || item.getType().isAir()) free++;
         int inserted = 0, updated = 0, skipped = 0;
         for (String key : input.keySet()) {
-            if (!existing.contains(key)) inserted++;
+            if (!existing.containsKey(key)) inserted++;
             else if (overwrite) updated++;
             else skipped++;
-        }
-        // Exercise Bukkit metadata conversion for every prospective write before mutating anything.
-        Map<String, ItemStack> prepared = new LinkedHashMap<>();
-        for (var entry : input.entrySet()) if (overwrite || !existing.contains(entry.getKey())) {
-            Slot slot = find(invs, entry.getKey());
-            long nextVersion = slot == null ? 1 : version(record(slot.inventory().getItem(slot.index()))) + 1;
-            prepared.put(entry.getKey(), buildBook(table, entry.getKey(), entry.getValue(), nextVersion));
         }
         int newBarrels = Math.max(0, (inserted - free + SLOTS - 1) / SLOTS);
         RestApi.ApiException capacityError = null;
@@ -472,8 +497,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         if (apply && capacityError != null) throw capacityError;
         // Apply never trusts a previous preview. Recheck all current inventories and capacity on the world thread.
         if (apply) {
-            invs = validatedInventories(table);
-            World world = barrels(table).get(0).getWorld();
+            invs = structuredInventories(table);
             probeTableCapacity(table, invs.size(), newBarrels);
             for (int n = 0; n < newBarrels; n++) {
                 Block block = allocateTableBarrel(table, invs.size());
@@ -484,17 +508,19 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                 invs.add(((Barrel) block.getState()).getInventory());
                 saveConfig();
             }
-            Map<String, Slot> targets = new HashMap<>();
+            Map<String, Slot> targets = slotMap(invs);
             Deque<Slot> empty = new ArrayDeque<>();
             for (Inventory inv : invs) for (int i = 0; i < inv.getSize(); i++) {
                 ItemStack item = inv.getItem(i);
                 if (item == null || item.getType().isAir()) empty.add(new Slot(inv, i));
-                else targets.put(record(item).getTitle(), new Slot(inv, i));
             }
-            for (var entry : prepared.entrySet()) {
+            for (var entry : input.entrySet()) {
                 Slot target = targets.get(entry.getKey());
+                if (target != null && !overwrite) continue;
+                long nextVersion = target == null ? 1 : version(record(target.inventory().getItem(target.index()))) + 1;
+                ItemStack book = buildBook(table, entry.getKey(), entry.getValue(), nextVersion);
                 if (target == null) target = empty.removeFirst();
-                target.inventory().setItem(target.index(), entry.getValue());
+                target.inventory().setItem(target.index(), book);
             }
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -677,7 +703,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             public List<String> keys(String table) { return MinecraftDB.this.keys(table); }
             public List<RestApi.Record> records(String table) {
                 List<RestApi.Record> out = new ArrayList<>();
-                for (Inventory inv : validatedInventories(table)) for (ItemStack item : inv.getContents()) {
+                for (Inventory inv : structuredInventories(table)) for (ItemStack item : inv.getContents()) {
                     BookMeta meta = record(item);
                     if (meta != null) out.add(new RestApi.Record(meta.getTitle(), value(meta), version(meta)));
                 }
