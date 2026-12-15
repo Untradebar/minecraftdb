@@ -1,5 +1,5 @@
 name: MinecraftDB
-version: '0.8.0'
+version: '0.8.1'
 load: STARTUP
 main: io.github.minecraftdb.MinecraftDB
 api-version: '1.21.11'
