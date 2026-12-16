@@ -36,7 +36,7 @@
 | Conditional writes with ETags | Right-click books to read them in-game | JSON export and preview-first import |
 | Keep payloads in real books | A local browser demo with a book reader | Backups remain your responsibility |
 
-**Not SQL. Not ACID. Not a replacement for production MySQL.** It's a small experimental key-value database with an unusually walkable storage engine.
+**Limited SQL over HTTP. No ACID guarantees. Not a replacement for production MySQL.** It's a small experimental key-value database with an unusually walkable storage engine.
 
 ## Quick start
 
@@ -98,7 +98,7 @@ curl -H "Authorization: Bearer $MCDB_API_KEY" -H 'Content-Type: application/json
   "$API/sql"
 ```
 
-SQL over your books: `SELECT` with `WHERE`, `GROUP BY`, aggregates and `ORDER BY`, plus `INSERT`, `UPDATE` and `DELETE`. Every row is still one written book, JSON fields are columns (`address.city`). [SQL reference](docs/REST_API.md#sql-queries).
+SQL over your books (`SELECT` since 0.9.0, writes since 0.10.0): `SELECT` with `WHERE`, `GROUP BY`, aggregates and `ORDER BY`, plus `INSERT`, `UPDATE` and `DELETE`. Every row is still one written book, JSON fields are columns (`address.city`). [SQL reference](docs/REST_API.md#sql-queries).
 
 For remote access use a TLS reverse proxy with access controls and limits. Do not expose the plain HTTP listener to the internet or embed the bearer key in a public frontend.
 
@@ -155,7 +155,7 @@ Table locations, allocator settings and the REST credential are configuration. P
 
 - Names: 1–24 ASCII letters, digits, `_` or `-`, case-sensitive.
 - Values: strings, up to 100 data pages of 160 UTF-16 code units each. Supplementary characters consume two units. No promise of 16,000 arbitrary Unicode characters.
-- One book per slot, 27 slots per barrel. Key index only (no value index), no SQL, joins or transactional crash recovery.
+- One book per slot, 27 slots per barrel. Key index only (no value index), no joins over HTTP or transactional crash recovery.
 - World access runs on the main thread. Imports run as tick-batched background jobs and value searches load in batches of 128, but `/check` and the first access of a table after a restart still decode every book once.
 - Cursor pages are not a cross-request snapshot. Concurrent inserts/deletes can change the results.
 - A successful write means live inventory was updated, **not fsynced**. Minecraft controls saves. Back up the world and plugin configuration together.
