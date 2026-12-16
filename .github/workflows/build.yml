@@ -1,5 +1,8 @@
 name: Build MinecraftDB
 on: [push, pull_request, workflow_dispatch]
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -10,7 +13,13 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B clean package
+      # Maven Central sometimes answers 429 when several runs start at once; retry with backoff.
+      - run: |
+          for i in 1 2 3; do
+            mvn -B clean package && exit 0
+            echo "Maven attempt $i failed, retrying in $((i * 30))s"; sleep $((i * 30))
+          done
+          exit 1
       - run: java -cp target/classes:target/test-classes io.github.minecraftdb.BookCodecTest
       - uses: actions/upload-artifact@v4
         with:
