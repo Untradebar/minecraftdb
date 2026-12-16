@@ -29,6 +29,23 @@ final class MyEngine {
         void apply(String table, List<Sql.Write> writes);
     }
 
+    // Apply the scope at the storage boundary, including metadata, joins and subqueries.
+    static Store scoped(Store backing, List<String> tables) {
+        Set<String> allowed = Set.copyOf(tables);
+        if (allowed.isEmpty()) throw new IllegalArgumentException("mysql.tables must list allowed tables");
+        allowed.forEach(BookCodec::name);
+        return new Store() {
+            private void require(String table) {
+                if (!allowed.contains(table)) throw new MyError(1044, "42000", "Table outside MySQL scope");
+            }
+            public List<String> tables() { return backing.tables().stream().filter(allowed::contains).toList(); }
+            public void createTable(String table) { require(table); backing.createTable(table); }
+            public void dropTable(String table) { throw new MyError(1235, "42000", "DROP TABLE disabled"); }
+            public List<RestApi.Record> rows(String table) { require(table); return backing.rows(table); }
+            public void apply(String table, List<Sql.Write> writes) { require(table); backing.apply(table, writes); }
+        };
+    }
+
     final Store store;
     final String database;
     private final Map<String, AtomicLong> autoInc = new ConcurrentHashMap<>();

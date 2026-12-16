@@ -62,7 +62,10 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         getConfig().addDefault("rest.timeout-seconds", 20);
         getConfig().addDefault("mysql.enabled", false);
         getConfig().addDefault("mysql.host", "127.0.0.1");
-        getConfig().addDefault("mysql.port", 3306);
+        getConfig().addDefault("mysql.port", 13316);
+        getConfig().addDefault("mysql.tables", List.of("wp_posts", "wp_postmeta", "wp_users", "wp_usermeta",
+                "wp_options", "wp_comments", "wp_commentmeta", "wp_links", "wp_terms", "wp_termmeta",
+                "wp_term_taxonomy", "wp_term_relationships"));
         getConfig().addDefault("mysql.database", "minecraft");
         getConfig().addDefault("mysql.user", "minecraft");
         getConfig().addDefault("mysql.password", "");
@@ -92,7 +95,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         saveConfig();
         try { java.nio.file.Files.setPosixFilePermissions(new java.io.File(getDataFolder(), "config.yml").toPath(),
                 java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")); }
-        catch (java.io.IOException | UnsupportedOperationException e) { getLogger().warning("Protect config.yml: it contains the REST API key."); }
+        catch (java.io.IOException | UnsupportedOperationException e) { getLogger().warning("Protect config.yml: it contains REST and MySQL credentials."); }
         rebuildProtection();
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(library, this);
@@ -112,13 +115,13 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         }
         if (getConfig().getBoolean("mysql.enabled")) {
             try {
-                MyEngine engine = new MyEngine(mysqlStore(), BookCodec.name(getConfig().getString("mysql.database")));
+                MyEngine engine = new MyEngine(MyEngine.scoped(mysqlStore(), getConfig().getStringList("mysql.tables")), BookCodec.name(getConfig().getString("mysql.database")));
                 mysql = new MySqlServer(getConfig().getString("mysql.host"), getConfig().getInt("mysql.port"), getConfig().getString("mysql.user"),
                         getConfig().getString("mysql.password"), engine, getLogger(), getConfig().getBoolean("mysql.log-queries"));
                 mysql.start();
                 getLogger().info("MySQL protocol listening on " + getConfig().getString("mysql.host") + ":" + mysql.port() + " (database '" + engine.database + "')");
             } catch (Exception e) {
-                getLogger().severe("MySQL protocol could not start: " + e.getMessage());
+                getLogger().severe("MySQL protocol could not start: " + e.getClass().getSimpleName());
             }
         }
         getLogger().info("MinecraftDB enabled with " + protectedBlocks.size() + " protected barrel(s). Use /mcdb help.");
@@ -1019,6 +1022,8 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                     out.addAll(MinecraftDB.this.<List<RestApi.Record>>call(() -> records(table, batch)));
                 }
                 List<RestApi.Record> rows = Collections.unmodifiableList(out);
+                if (epoch.get() != ep || stamps.getOrDefault(table, 0L) != st)
+                    throw new MyAst.MyError(1213, "40001", "Table changed during read. Retry.");
                 snapshots.put(table, new Snapshot(ep, st, rows));
                 return rows;
             }

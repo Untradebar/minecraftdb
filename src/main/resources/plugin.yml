@@ -1,9 +1,9 @@
 name: MinecraftDB
-version: '0.10.0'
+version: '0.11.0-rc1'
 load: STARTUP
 main: io.github.minecraftdb.MinecraftDB
 api-version: '1.21.11'
-description: A book-backed key-value database with an optional authenticated REST API. Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
+description: A book-backed key-value database with optional REST and MySQL text protocol listeners. Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
 commands:
   mcdb:
     description: Manage book-backed tables

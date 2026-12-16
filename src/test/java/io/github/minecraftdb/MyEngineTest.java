@@ -231,6 +231,18 @@ public final class MyEngineTest {
         check(one("SELECT value FROM players WHERE `key`='bob'").equals("yo"), "kv update");
         check(err("UPDATE players SET `key` = 'x' WHERE `key` = 'bob'") == 1235, "kv key immutable");
 
+        // A fresh integrated listener reads the existing room books, not a separate SQL store.
+        MyEngine original = eng;
+        eng = new MyEngine(MyEngine.scoped(store, List.of("wp_posts", "wp_options")), "minecraft");
+        check(rows("SHOW TABLES").equals(List.of(List.of("wp_options"), List.of("wp_posts"))), "scoped discovery");
+        check(one("SELECT post_title FROM wp_posts WHERE ID=1").equals("Hello world!"), "reopen existing books");
+        check(err("SELECT * FROM players") == 1146, "unlisted table hidden");
+        check(err("CREATE TABLE unrelated (id int)") == 1044, "unlisted create blocked");
+        check(err("DROP TABLE wp_posts") == 1235, "room deletion blocked");
+        q("UPDATE wp_posts SET post_title='Reopened' WHERE ID=1");
+        eng = original;
+        check(one("SELECT post_title FROM wp_posts WHERE ID=1").equals("Reopened"), "same books after reopen");
+
         // ----- protocol helpers
         check(Arrays.equals(MySqlServer.sha1("abc".getBytes()), HexFormat.of().parseHex("a9993e364706816aba3e25717850c26c9cd0d89d")), "sha1");
 
