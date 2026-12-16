@@ -37,6 +37,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     private static final com.google.gson.Gson JSON = new com.google.gson.GsonBuilder().disableHtmlEscaping().create();
     private final Set<String> protectedBlocks = new HashSet<>();
     private RestApi rest;
+    private MySqlServer mysql;
     private VoidLibrary library;
 
     @Override public org.bukkit.generator.ChunkGenerator getDefaultWorldGenerator(String worldName, String id) {
@@ -59,6 +60,13 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         getConfig().addDefault("rest.port", 8765);
         getConfig().addDefault("rest.api-key", "");
         getConfig().addDefault("rest.timeout-seconds", 20);
+        getConfig().addDefault("mysql.enabled", false);
+        getConfig().addDefault("mysql.host", "127.0.0.1");
+        getConfig().addDefault("mysql.port", 3306);
+        getConfig().addDefault("mysql.database", "minecraft");
+        getConfig().addDefault("mysql.user", "minecraft");
+        getConfig().addDefault("mysql.password", "");
+        getConfig().addDefault("mysql.log-queries", false);
         getConfig().addDefault("storage.world", Bukkit.getWorlds().isEmpty() ? "world" : Bukkit.getWorlds().get(0).getName());
         getConfig().addDefault("storage.next-slot", 0);
         getConfig().addDefault("storage.spacing", 2);
@@ -72,6 +80,11 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             byte[] secret = new byte[32];
             new java.security.SecureRandom().nextBytes(secret);
             getConfig().set("rest.api-key", Base64.getUrlEncoder().withoutPadding().encodeToString(secret));
+        }
+        if (getConfig().getString("mysql.password", "").isBlank()) {
+            byte[] secret = new byte[18];
+            new java.security.SecureRandom().nextBytes(secret);
+            getConfig().set("mysql.password", Base64.getUrlEncoder().withoutPadding().encodeToString(secret));
         }
         migrateLegacyTables();
         cache = new ValueCache(getConfig().getLong("index.value-cache-chars"));
@@ -97,12 +110,24 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                 return;
             }
         }
+        if (getConfig().getBoolean("mysql.enabled")) {
+            try {
+                MyEngine engine = new MyEngine(mysqlStore(), BookCodec.name(getConfig().getString("mysql.database")));
+                mysql = new MySqlServer(getConfig().getString("mysql.host"), getConfig().getInt("mysql.port"), getConfig().getString("mysql.user"),
+                        getConfig().getString("mysql.password"), engine, getLogger(), getConfig().getBoolean("mysql.log-queries"));
+                mysql.start();
+                getLogger().info("MySQL protocol listening on " + getConfig().getString("mysql.host") + ":" + mysql.port() + " (database '" + engine.database + "')");
+            } catch (Exception e) {
+                getLogger().severe("MySQL protocol could not start: " + e.getMessage());
+            }
+        }
         getLogger().info("MinecraftDB enabled with " + protectedBlocks.size() + " protected barrel(s). Use /mcdb help.");
     }
 
     @Override public void onDisable() {
         stopping = true;
         if (rest != null) rest.close();
+        if (mysql != null) mysql.close();
         for (ImportJob job : jobQueue) job.fail("Server stopped. Re-run the import: existing keys are skipped.");
     }
 
@@ -188,6 +213,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         getConfig().set("tables." + table + ".barrels", new ArrayList<>(List.of(b.getX() + "," + b.getY() + "," + b.getZ())));
         protectedBlocks.add(id(b));
         saveConfig();
+        epoch.incrementAndGet();
     }
 
     private void adopt(Player p, String table) {
@@ -287,8 +313,15 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         return new Loaded(idx, new ArrayList<>(blocks));
     }
 
-    private void invalidate(String table) { indexes.remove(table); indexFailures.remove(table); cache.dropTable(table); }
-    private void invalidateAll() { indexes.clear(); indexFailures.clear(); cache.clear(); }
+    private void invalidate(String table) { indexes.remove(table); indexFailures.remove(table); cache.dropTable(table); touch(table); }
+    private void invalidateAll() { indexes.clear(); indexFailures.clear(); cache.clear(); epoch.incrementAndGet(); }
+
+    // ---------- change stamps for the MySQL snapshot cache ----------
+    /** Bumped on every change of a table; lets the MySQL layer reuse a row snapshot without a world-thread round trip. */
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> stamps = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Bumped when the table set or the barrel layout changes. */
+    private final java.util.concurrent.atomic.AtomicLong epoch = new java.util.concurrent.atomic.AtomicLong();
+    private void touch(String table) { stamps.merge(table, 1L, Long::sum); }
 
     /** Runs op on the index; a stale slot invalidates the index and retries once. */
     private <T> T indexed(String table, java.util.function.Function<Loaded, T> op) {
@@ -375,6 +408,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         Built built = buildBook(table, key, value, nextVersion);
         int[] target = existing != null ? new int[] {existing.barrel(), existing.slot()} : freeSlot(table, l);
         inventory(l.blocks().get(target[0])).setItem(target[1], built.item());
+        touch(table);
         l.idx().put(key, new TableIndex.Entry(target[0], target[1], nextVersion, built.etag(), built.pages(), value.length()));
         cache.put(table, key, value);
         return new RestApi.Record(key, value, nextVersion, built.etag());
@@ -420,6 +454,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             if (readSlot(l, e, key) == null) throw new StaleIndex();
             requireEtag(ifMatch, e);
             inventory(l.blocks().get(e.barrel())).setItem(e.slot(), null);
+            touch(table);
             l.idx().remove(key);
             cache.remove(table, key);
             return null;
@@ -497,6 +532,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         if (libraryRoom) library.removeRoom(table);
         getConfig().set("tables." + table, null);
         saveConfig();
+        epoch.incrementAndGet(); touch(table);
         rebuildProtection();
         return archived;
     }
@@ -941,6 +977,69 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             throw e;
         }
+    }
+
+    // ---------- MySQL bridge ----------
+
+    private record Snapshot(long epoch, long stamp, List<RestApi.Record> rows) {}
+    private final Map<String, Snapshot> snapshots = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile Object[] tableList = {-1L, List.of()};
+
+    private <T> T call(java.util.concurrent.Callable<Object> op) {
+        try { @SuppressWarnings("unchecked") T t = (T) dispatch(op); return t; }
+        catch (RuntimeException e) { throw e; }
+        catch (java.util.concurrent.TimeoutException e) { throw new java.util.concurrent.CompletionException(e); }
+        catch (Exception e) { throw new IllegalStateException(e); }
+    }
+
+    /** Storage for the MySQL engine. Reads reuse a snapshot as long as no write touched the table; writes run 256 per tick. */
+    private MyEngine.Store mysqlStore() {
+        return new MyEngine.Store() {
+            public List<String> tables() {
+                Object[] cached = tableList;
+                long ep = epoch.get();
+                if ((Long) cached[0] == ep) { @SuppressWarnings("unchecked") List<String> l = (List<String>) cached[1]; return l; }
+                List<String> names = List.copyOf(MinecraftDB.this.<List<String>>call(MinecraftDB.this::tableNames));
+                tableList = new Object[] {ep, names};
+                return names;
+            }
+            public void createTable(String table) { call(() -> { MinecraftDB.this.createTable(table); return null; }); }
+            public void dropTable(String table) {
+                String archived = call(() -> MinecraftDB.this.deleteTable(table, true));
+                if (archived != null) getLogger().info("DROP TABLE " + table + ": records archived to exports/" + archived);
+            }
+            public List<RestApi.Record> rows(String table) {
+                long ep = epoch.get(), st = stamps.getOrDefault(table, 0L);
+                Snapshot s = snapshots.get(table);
+                if (s != null && s.epoch() == ep && s.stamp() == st) return s.rows();
+                List<String> keys = call(() -> new ArrayList<>(keys(table)));
+                List<RestApi.Record> out = new ArrayList<>(keys.size());
+                for (int i = 0; i < keys.size(); i += 512) {
+                    List<String> batch = List.copyOf(keys.subList(i, Math.min(keys.size(), i + 512)));
+                    out.addAll(MinecraftDB.this.<List<RestApi.Record>>call(() -> records(table, batch)));
+                }
+                List<RestApi.Record> rows = Collections.unmodifiableList(out);
+                snapshots.put(table, new Snapshot(ep, st, rows));
+                return rows;
+            }
+            public void apply(String table, List<Sql.Write> writes) {
+                for (int i = 0; i < writes.size(); i += RestApi.WRITE_BATCH) {
+                    List<Sql.Write> batch = writes.subList(i, Math.min(writes.size(), i + RestApi.WRITE_BATCH));
+                    call(() -> {
+                        for (Sql.Write w : batch) {
+                            try {
+                                if (w.value() == null) delete(table, w.key(), w.ifMatch());
+                                else put(table, w.key(), w.value(), w.ifMatch(), w.ifNoneMatch());
+                            } catch (RestApi.ApiException e) {
+                                if (w.value() == null && e.status == 404 && MyEngine.isPart(w.key())) continue; // part book already gone
+                                throw e;
+                            }
+                        }
+                        return null;
+                    });
+                }
+            }
+        };
     }
 
     private RestApi.Database database() {
