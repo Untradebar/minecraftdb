@@ -26,14 +26,14 @@ if len(sys.argv) > 1:
         data[table] = {"records": records, "stats": stats}
     (out / "data.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
-html = (root / "demo" / "index.html").read_text(encoding="utf-8")
+html = (root / "demo" / "index.html").read_text(encoding="utf-8").replace("\r\n", "\n")
 def swap(old, new):
     global html
     assert html.count(old) == 1, old
     html = html.replace(old, new)
 swap("<script>\n\"use strict\";", "<script src=\"mock-api.js\"></script>\n<script>\n\"use strict\";")
 swap("READ-ONLY DEMO</span>", "LIVE DEMO · SAMPLE DATA</span>")
-swap("<title>MinecraftDB – Bibliothek (Read-only Demo)</title>", "<title>MinecraftDB · Live demo</title>")
+swap("<title>MinecraftDB – Library (read-only demo)</title>", "<title>MinecraftDB · Live demo</title>")
 swap("<footer>", "<footer><a href=\"../\">← MinecraftDB</a> · This demo runs in your browser with sample data. The real viewer talks to the plugin's REST API.<br>")
 (out / "index.html").write_text(html, encoding="utf-8")
 print("built", out)
