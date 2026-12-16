@@ -32,7 +32,7 @@
 | 🛢️ Store | 🔎 Explore | 🛡️ Inspect |
 | --- | --- | --- |
 | Automatically place and expand barrels | Search text, key prefixes and JSON fields | Read-only integrity checks |
-| Read/write/delete over authenticated HTTP | Cursor pagination with stable key sorting | Barrel, record and page statistics |
+| Read/write/delete over authenticated HTTP, read-only SQL | Cursor pagination with stable key sorting | Barrel, record and page statistics |
 | Conditional writes with ETags | Right-click books to read them in-game | JSON export and preview-first import |
 | Keep payloads in real books | A local browser demo with a book reader | Backups remain your responsibility |
 
@@ -85,10 +85,20 @@ curl -H "Authorization: Bearer $MCDB_API_KEY" "$API/tables"
 curl -X POST -H "Authorization: Bearer $MCDB_API_KEY" "$API/tables/orders"
 curl -X PUT -H "Authorization: Bearer $MCDB_API_KEY" \
   -H 'Content-Type: application/json' --data '{"value":"One enchanted book, please."}' \
-  "$API/tables/orders/order_001"
+  "$API/tables/orders/records/order_001"
 curl -G -H "Authorization: Bearer $MCDB_API_KEY" \
   --data-urlencode 'q=enchanted' "$API/tables/orders/search"
 ```
+
+### 4. Ask it in SQL
+
+```sh
+curl -H "Authorization: Bearer $MCDB_API_KEY" -H 'Content-Type: application/json' \
+  --data '{"sql":"SELECT status, COUNT(*) AS n FROM orders GROUP BY status ORDER BY n DESC"}' \
+  "$API/sql"
+```
+
+Read-only SQL over your books: `WHERE`, `GROUP BY`, aggregates, `ORDER BY`, `LIMIT`. JSON fields are columns (`address.city`). [SQL reference](docs/REST_API.md#sql-queries).
 
 For remote access use a TLS reverse proxy with access controls and limits. Do not expose the plain HTTP listener to the internet or embed the bearer key in a public frontend.
 

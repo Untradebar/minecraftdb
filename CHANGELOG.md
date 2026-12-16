@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- New `POST /api/v1/sql`: read-only SQL (`SELECT`, `WHERE`, `GROUP BY`, `HAVING`, aggregates, `ORDER BY`, `LIMIT`/`OFFSET`, `DISTINCT`, `SHOW TABLES`). JSON fields of a value are columns, nested with dots. Results are capped at 1000 rows. No external dependencies.
+- Viewer and live demo are now in English. The GitHub Pages demo uses English sample data.
+- README: fixed the PUT example path (`/records/` was missing).
+
 ## 0.8.0
 
 - Compact daylight rotunda with twelve quartz columns, a compass mosaic and a copper dome above the highest gallery. Room carpets and stained glass share a color. The automatic style upgrade preserves the 81 × 81 footprint and existing barrel locations.

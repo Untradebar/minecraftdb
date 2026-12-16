@@ -90,6 +90,7 @@ public final class RestApi implements AutoCloseable {
                     case "tables" -> { require(method,"GET",x); respond(x,200,dispatcher.call(() -> Map.of("tables",db.tables()))); return; }
                     case "stats" -> { require(method,"GET",x); respond(x,200,dispatcher.call(() -> db.stats(null))); return; }
                     case "check" -> { require(method,"GET",x); respond(x,200,dispatcher.call(db::check)); return; }
+                    case "sql" -> { require(method,"POST",x); respond(x,200,sql(body(x,Sql.MAX_SQL*4+1024))); return; }
                     default -> throw new ApiException(404,"not_found","Unknown endpoint.");
                 }
             }
@@ -182,6 +183,31 @@ public final class RestApi implements AutoCloseable {
         catch (IllegalArgumentException e) { error(x,400,"invalid_request",e.getMessage()); }
         catch (Exception e) { error(x,503,"unavailable","Database unavailable. A timed-out write may already have completed; read before retrying."); }
         finally { x.close(); }
+    }
+
+    /** POST /sql {"sql":"SELECT ..."}: read-only queries, evaluated on the HTTP worker over batched world-thread reads. */
+    @SuppressWarnings("unchecked")
+    private Map<String,Object> sql(byte[] bytes) throws Exception {
+        String text;
+        try {
+            JsonObject o=JsonParser.parseString(new String(bytes,StandardCharsets.UTF_8)).getAsJsonObject();
+            JsonElement s=o.get("sql");
+            if (o.size()!=1 || s==null || !s.isJsonPrimitive() || !s.getAsJsonPrimitive().isString()) throw new IllegalArgumentException();
+            text=s.getAsString();
+        } catch (RuntimeException e) { throw new ApiException(400,"invalid_json","Expected {\"sql\":\"SELECT ...\"}."); }
+        try {
+            long started=System.nanoTime();
+            Sql.Statement st=Sql.parse(text);
+            Map<String,Object> out;
+            if (st.showTables()) out=st.tables((List<String>)dispatcher.call(db::tables));
+            else if (st.table()==null) out=st.execute(List.of());
+            else {
+                List<String> keys=new ArrayList<>((List<String>)dispatcher.call(() -> db.keys(st.table())));
+                out=st.execute(fetch(st.table(),keys));
+            }
+            out.put("elapsed_ms",(System.nanoTime()-started)/1_000_000);
+            return out;
+        } catch (Sql.SqlException e) { throw new ApiException(400,"invalid_sql",e.getMessage()); }
     }
 
     /** Reads values in FETCH_BATCH sized world-thread calls so no single tick copies a whole table. */

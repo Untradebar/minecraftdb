@@ -1,4 +1,4 @@
-# REST API v1 · MinecraftDB 0.7
+# REST API v1 · MinecraftDB 0.9
 
 Default base URL: `http://127.0.0.1:8765/api/v1`. Every route requires `Authorization: Bearer <key>`. Use TLS and access restrictions for remote deployments. Never publish your real key.
 
@@ -21,6 +21,7 @@ Default base URL: `http://127.0.0.1:8765/api/v1`. Every route requires `Authoriz
 | GET | `/tables/{table}/export` | Download a JSON table export |
 | POST | `/tables/{table}/import` | Preview an import (200), or start an import job with `?apply=true` (202) |
 | GET | `/jobs/{id}` | Import job progress |
+| POST | `/sql` | Read-only SQL query, body `{ "sql": "SELECT …" }` |
 
 Names use `[a-zA-Z0-9_-]{1,24}`. Values are strings, including serialized JSON. A value can occupy up to 100 data pages of 160 UTF-16 code units, with surrogate pairs kept together. Tables automatically expand until `storage.max-barrels-per-table` (64 by default).
 
@@ -77,6 +78,37 @@ All supplied filters must match. Invalid JSON values simply do not match a field
 Results sort by key using Java string ordering. Continue with the returned cursor and **the same filters** until `next_cursor` is `null`. `total` counts all matches before the cursor filter. It is not a snapshot across requests: writes between requests can change results, and new keys before the cursor are not revisited.
 
 Keys come from an in-memory index per table (see Performance). A `prefix`-only search never decodes values. With `q` or `field`, values are loaded in batches of 128 per main-thread task, so a large scan is spread across ticks instead of blocking one.
+
+## SQL queries
+
+`POST /sql` runs one read-only SQL statement. Body: `{"sql": "..."}`.
+
+```sh
+curl -H "Authorization: Bearer $MCDB_API_KEY" -H 'Content-Type: application/json' \
+  --data '{"sql":"SELECT name, level FROM players WHERE biome = '"'"'desert'"'"' ORDER BY level DESC LIMIT 5"}' \
+  "$API/sql"
+# -> {"columns":["name","level"],"rows":[["Cy",40],["Ada",12]],"row_count":2,"truncated":false,"elapsed_ms":9}
+```
+
+Every table has three columns: `key`, `value` and `version`. **Any other name is a field inside the JSON value**, so the books behave like a document store with a SQL face:
+
+| Write | Means |
+|---|---|
+| `name`, `home.x` | JSON field, nested with dots. Missing fields and non-JSON values are `NULL` |
+| `"odd-name"`, `value.key` | Quoted or `value.`-prefixed names always mean JSON fields, even `key` |
+| `key`, `value`, `version` | The record itself |
+
+Supported:
+
+- `SELECT [DISTINCT] … FROM table [WHERE …] [GROUP BY …] [HAVING …] [ORDER BY … [ASC|DESC]] [LIMIT n] [OFFSET n]`, `SELECT *`, `SELECT` without `FROM` (e.g. `SELECT 1 + 1`), `SHOW TABLES`
+- `=`, `<>`/`!=`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, `NOT`, `LIKE`, `ILIKE`, `IN (…)`, `BETWEEN`, `IS [NOT] NULL`, `+ - * / %`, `||`
+- `COUNT(*)`, `COUNT([DISTINCT] x)`, `SUM`, `AVG`, `MIN`, `MAX`, `LOWER`, `UPPER`, `LENGTH`, `TRIM`, `SUBSTR`, `ROUND`, `ABS`, `COALESCE`
+- `ORDER BY` a column alias or position (`ORDER BY 2 DESC`). `NULL` sorts last ascending and first descending, like PostgreSQL
+- Numbers stored as JSON strings (`"7"`) compare numerically against numbers. Text comparison is case-sensitive, use `ILIKE` or `LOWER()` otherwise
+
+Not supported (yet): joins, subqueries, writes (`INSERT`/`UPDATE`/`DELETE` return 400 `invalid_sql`, use the record routes), more than one statement. Without `ORDER BY` rows come back sorted by key. Results stop at 1000 rows with `"truncated": true`, a `LIMIT` of your own does not count as truncation.
+
+A query reads the whole table, in the same small world-thread batches as search and export, and evaluates on the HTTP worker. Errors return 400 `invalid_sql` with the position of the problem, unknown tables 404 `table_not_found`.
 
 ## Integrity and statistics
 

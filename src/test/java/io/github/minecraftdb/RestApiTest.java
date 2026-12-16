@@ -209,6 +209,18 @@ public final class RestApiTest {
             check(request("DELETE",path,null,true).statusCode()==204,"delete");
             check(request("GET",path,null,true).statusCode()==404,"missing record");
             check(request("GET","/api/v1/tables/missing/records",null,true).statusCode()==404,"missing table");
+            // SQL
+            request("PUT","/api/v1/tables/test/records/p1","{\"value\":\"{\\\"name\\\":\\\"Ada\\\",\\\"level\\\":12}\"}",true);
+            request("PUT","/api/v1/tables/test/records/p2","{\"value\":\"{\\\"name\\\":\\\"Bob\\\",\\\"level\\\":3}\"}",true);
+            var sq=request("POST","/api/v1/sql","{\"sql\":\"SELECT key, name FROM test WHERE level > 5\"}",true);
+            check(sq.statusCode()==200 && json(sq).getAsJsonArray("rows").size()==1 && sq.body().contains("[\"p1\",\"Ada\"]"),"sql select "+sq.body());
+            check(request("POST","/api/v1/sql","{\"sql\":\"SHOW TABLES\"}",true).body().contains("\"test\""),"sql show tables");
+            check(request("POST","/api/v1/sql","{\"sql\":\"SELECT * FROM missing\"}",true).statusCode()==404,"sql missing table");
+            var sqlBad=request("POST","/api/v1/sql","{\"sql\":\"DELETE FROM test\"}",true);
+            check(sqlBad.statusCode()==400 && sqlBad.body().contains("invalid_sql"),"sql write rejected");
+            check(request("POST","/api/v1/sql","{\"query\":1}",true).statusCode()==400,"sql bad body");
+            check(request("GET","/api/v1/sql",null,true).statusCode()==405,"sql needs POST");
+            request("DELETE","/api/v1/tables/test/records/p1",null,true); request("DELETE","/api/v1/tables/test/records/p2",null,true);
             check(request("GET","/api/v1/tables/test/records/bad%2Fname",null,true).statusCode()==400,"encoded slash invalid");
             // auto table creation
             check(request("POST","/api/v1/tables/shop",null,true).statusCode()==201,"create table");
