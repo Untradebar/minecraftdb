@@ -50,7 +50,7 @@ cd minecraftdb
 mvn clean package
 ```
 
-Download the JAR from the [latest release](https://github.com/Untradebar/minecraftdb/releases/latest) (or build it with `mvn clean package`, output in `target/`) and copy it into your Paper server's `plugins/` directory, then restart. Use a disposable test world first.
+For WordPress or SQL writes, download [0.11.0-rc1 (experimental)](https://github.com/Untradebar/minecraftdb/releases/tag/v0.11.0-rc1). For the stable version, download the JAR from the [latest release](https://github.com/Untradebar/minecraftdb/releases/latest) (or build it with `mvn clean package`, output in `target/`) and copy it into your Paper server's `plugins/` directory, then restart. Use a disposable test world first.
 
 ### 2. Create your first table
 

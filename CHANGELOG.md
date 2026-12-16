@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.0-rc1
+
+One Paper plugin JAR serves both REST and the experimental MySQL text protocol. No companion process or separate SQL database required.
+
+- WordPress smoke test on Paper: the homepage loaded, the admin login succeeded and the session update was verified in a book.
+- MySQL is off by default. Use loopback only, review `mysql.tables` and keep the world private. WordPress books contain sensitive data.
+- Includes SQL writes over REST from 0.10.0.
+- Back up your world and config first. No transactions, TLS, prepared statements or full MySQL compatibility.
+
 ## 0.10.0
 
 - SQL writes: `INSERT` (JSON fields or raw value, `ON CONFLICT DO NOTHING`), `UPDATE … SET field = …` (keeps other fields), `DELETE`. `UPDATE`/`DELETE` require `WHERE`. Statements are planned and validated before writing, each write is guarded by the record's ETag, at most 1000 changes per statement.
