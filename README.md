@@ -1,5 +1,7 @@
 <div align="center">
 
+**Store key-value data in a Minecraft world you can walk through, and read it back over a normal REST API.**
+
 <img src="docs/images/icon.svg" alt="MinecraftDB icon: a pixel barrel with a red book" width="96">
 
 # MinecraftDB
@@ -12,9 +14,11 @@
 ![Paper](https://img.shields.io/badge/Server-Paper-6c9b57)
 [![MIT](https://img.shields.io/badge/License-MIT-d7a954)](LICENSE)
 
-[Quick start](#quick-start) · [API reference](docs/REST_API.md) · [Demo client](demo/README.md) · [Changelog](CHANGELOG.md)
+[**▶ Live demo**](https://untradebar.github.io/minecraftdb/demo/) · [Quick start](#quick-start) · [API reference](docs/REST_API.md) · [Demo client](demo/README.md) · [Changelog](CHANGELOG.md)
 
 </div>
+
+<p align="center"><img src="docs/images/demo.gif" alt="A curl PUT request, the resulting book in a barrel in the void library, and the web viewer" width="720"></p>
 
 ---
 
@@ -46,7 +50,7 @@ cd minecraftdb
 mvn clean package
 ```
 
-Copy `target/minecraftdb-0.6.0.jar` into your Paper server's `plugins/` directory, then restart. Use a disposable test world first.
+Download the JAR from the [latest release](https://github.com/Untradebar/minecraftdb/releases/latest) (or build it with `mvn clean package`, output in `target/`) and copy it into your Paper server's `plugins/` directory, then restart. Use a disposable test world first.
 
 ### 2. Create your first table
 

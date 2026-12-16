@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiIgc2hhcGUtcmVuZGVyaW5nPSJjcmlzcEVkZ2VzIj48cmVjdCB4PSI0IiB5PSIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iNSIgeT0iMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjYiIHk9IjEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI3IiB5PSIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iOCIgeT0iMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjkiIHk9IjEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxMCIgeT0iMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjExIiB5PSIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMyIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjQiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNkMjNhMmEiLz48cmVjdCB4PSI1IiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZDIzYTJhIi8+PHJlY3QgeD0iNiIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2QyM2EyYSIvPjxyZWN0IHg9IjciIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNkMjNhMmEiLz48cmVjdCB4PSI4IiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZDIzYTJhIi8+PHJlY3QgeD0iOSIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2QyM2EyYSIvPjxyZWN0IHg9IjEwIiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZDIzYTJhIi8+PHJlY3QgeD0iMTEiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNkMjNhMmEiLz48cmVjdCB4PSIxMiIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjMiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI0IiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTMyNjFhIi8+PHJlY3QgeD0iNSIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2VmZTJiZCIvPjxyZWN0IHg9IjYiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNlZmUyYmQiLz48cmVjdCB4PSI3IiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZWZlMmJkIi8+PHJlY3QgeD0iOCIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2VmZTJiZCIvPjxyZWN0IHg9IjkiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNlZmUyYmQiLz48cmVjdCB4PSIxMCIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2VmZTJiZCIvPjxyZWN0IHg9IjExIiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTMyNjFhIi8+PHJlY3QgeD0iMTIiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIzIiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iNCIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2QyM2EyYSIvPjxyZWN0IHg9IjUiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNkMjNhMmEiLz48cmVjdCB4PSI2IiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZDIzYTJhIi8+PHJlY3QgeD0iNyIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2QyM2EyYSIvPjxyZWN0IHg9IjgiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNmMmM5NGMiLz48cmVjdCB4PSI5IiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZDIzYTJhIi8+PHJlY3QgeD0iMTAiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNkMjNhMmEiLz48cmVjdCB4PSIxMSIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2QyM2EyYSIvPjxyZWN0IHg9IjEyIiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMiIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjMiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI0IiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iNSIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjYiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI3IiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iOCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjkiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxMCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjExIiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMTIiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxMyIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjEiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIyIiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMyIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzRhMmMxNCIvPjxyZWN0IHg9IjQiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI1IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iNiIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2E0NmEzNCIvPjxyZWN0IHg9IjciIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI4IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iOSIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2E0NmEzNCIvPjxyZWN0IHg9IjEwIiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iMTEiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMiIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzRhMmMxNCIvPjxyZWN0IHg9IjEzIiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMTQiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxIiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMiIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzViNWI1YiIvPjxyZWN0IHg9IjMiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM1YjViNWIiLz48cmVjdCB4PSI0IiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjOWE5YTlhIi8+PHJlY3QgeD0iNSIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzlhOWE5YSIvPjxyZWN0IHg9IjYiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSI3IiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjOWE5YTlhIi8+PHJlY3QgeD0iOCIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzlhOWE5YSIvPjxyZWN0IHg9IjkiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSIxMCIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzlhOWE5YSIvPjxyZWN0IHg9IjExIiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjOWE5YTlhIi8+PHJlY3QgeD0iMTIiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM1YjViNWIiLz48cmVjdCB4PSIxMyIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzViNWI1YiIvPjxyZWN0IHg9IjE0IiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMSIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjIiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIzIiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjUiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSI2IiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iNyIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjgiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSI5IiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iMTAiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMSIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2E0NmEzNCIvPjxyZWN0IHg9IjEyIiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iMTMiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIxNCIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjEiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIyIiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMyIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjQiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI1IiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iNiIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjciIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI4IiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iOSIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjEwIiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iMTEiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSIxMiIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjEzIiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMTQiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxIiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjIiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMyIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI0IiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjUiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iNiIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI3IiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjgiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iOSIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMCIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMSIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSIxMiIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMyIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIxNCIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxIiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjIiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNWI1YjViIi8+PHJlY3QgeD0iMyIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM1YjViNWIiLz48cmVjdCB4PSI0IiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzlhOWE5YSIvPjxyZWN0IHg9IjUiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjOWE5YTlhIi8+PHJlY3QgeD0iNiIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSI3IiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzlhOWE5YSIvPjxyZWN0IHg9IjgiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjOWE5YTlhIi8+PHJlY3QgeD0iOSIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSIxMCIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSIxMSIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSIxMiIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM1YjViNWIiLz48cmVjdCB4PSIxMyIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM1YjViNWIiLz48cmVjdCB4PSIxNCIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxIiB5PSIxMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjIiIHk9IjEyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMyIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI0IiB5PSIxMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjUiIHk9IjEyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iNiIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI3IiB5PSIxMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjgiIHk9IjEyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iOSIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMSIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMyIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIxNCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxIiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjIiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMyIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSI0IiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjUiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iNiIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSI3IiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjgiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iOSIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSIxMCIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMSIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMiIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIxMyIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIxNCIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIyIiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjMiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iNCIgeT0iMTQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI1IiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjYiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iNyIgeT0iMTQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI4IiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjkiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMTAiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMTEiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMTIiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMTMiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PC9zdmc+">
+<title>MinecraftDB · Live demo</title>
+<style>
+  :root {
+    --wood-dark: #3b2614;
+    --wood: #5a3a1e;
+    --wood-light: #7a5230;
+    --stone-dark: #2b2b2b;
+    --stone: #4a4a4a;
+    --stone-light: #6e6e6e;
+    --parchment: #e9dcb5;
+    --parchment-dark: #cdbb8a;
+    --ink: #3a2a14;
+    --gold: #f2c94c;
+    --emerald: #3fbf5f;
+    --redstone: #d23a2a;
+    --text: #f1eadb;
+    --muted: #b9ab90;
+    --px: 4px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Courier New", ui-monospace, Consolas, monospace;
+    color: var(--text);
+    background-color: var(--stone-dark);
+    /* stone-like pixel noise without any images */
+    background-image:
+      linear-gradient(45deg, rgba(255,255,255,.03) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.03) 75%),
+      linear-gradient(45deg, rgba(0,0,0,.15) 25%, transparent 25%, transparent 75%, rgba(0,0,0,.15) 75%);
+    background-size: 32px 32px, 16px 16px;
+    background-position: 0 0, 8px 8px;
+    image-rendering: pixelated;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  button, input { font: inherit; }
+
+  /* Pixel-edge helpers: stepped corners via clip-path */
+  .pixel {
+    clip-path: polygon(
+      0 var(--px), var(--px) var(--px), var(--px) 0,
+      calc(100% - var(--px)) 0, calc(100% - var(--px)) var(--px), 100% var(--px),
+      100% calc(100% - var(--px)), calc(100% - var(--px)) calc(100% - var(--px)), calc(100% - var(--px)) 100%,
+      var(--px) 100%, var(--px) calc(100% - var(--px)), 0 calc(100% - var(--px)));
+  }
+  .wood {
+    background-color: var(--wood);
+    background-image:
+      repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 2px, transparent 2px 16px),
+      repeating-linear-gradient(90deg, rgba(255,255,255,.04) 0 4px, transparent 4px 24px);
+    box-shadow: inset 0 0 0 var(--px) var(--wood-dark), inset var(--px) var(--px) 0 var(--px) var(--wood-light);
+  }
+  .stone {
+    background-color: var(--stone);
+    background-image:
+      linear-gradient(45deg, rgba(0,0,0,.12) 25%, transparent 25%, transparent 75%, rgba(0,0,0,.12) 75%);
+    background-size: 12px 12px;
+    box-shadow: inset 0 0 0 var(--px) #222, inset var(--px) var(--px) 0 var(--px) var(--stone-light);
+  }
+
+  /* Buttons in Minecraft style */
+  .btn {
+    cursor: pointer;
+    color: #fff;
+    text-shadow: 2px 2px 0 #3f3f3f;
+    background: #7d7d7d;
+    border: 0;
+    padding: 8px 14px;
+    box-shadow:
+      inset 0 0 0 2px #000,
+      inset 4px 4px 0 0 #aaa,
+      inset -4px -4px 0 0 #555;
+    image-rendering: pixelated;
+  }
+  .btn:hover:not(:disabled) { background: #8b93c9; box-shadow: inset 0 0 0 2px #fff, inset 4px 4px 0 0 #b9c0ef, inset -4px -4px 0 0 #59608f; }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  .btn:disabled { color: #a0a0a0; background: #4a4a4a; cursor: not-allowed; text-shadow: none; }
+  .btn:focus-visible, input:focus-visible, .table-item:focus-visible, .result:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+  .btn.small { padding: 4px 10px; font-size: .85em; }
+
+  input[type=text] {
+    width: 100%;
+    background: #000;
+    color: #fff;
+    border: 0;
+    padding: 9px 10px;
+    box-shadow: inset 0 0 0 2px #a0a0a0;
+  }
+  input[type=text]::placeholder { color: #777; }
+
+  /* Header */
+  header { padding: 16px 20px 12px; }
+  .title-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 1.6rem; letter-spacing: 1px; text-shadow: 3px 3px 0 #000; }
+  h1 .logo { font-size: 1.8rem; }
+  .ro-badge { font-size: .75rem; background: var(--redstone); color: #fff; padding: 3px 8px; text-shadow: 1px 1px 0 #000; }
+  .health { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: .9rem; }
+  .health .dot { width: 14px; height: 14px; background: #888; box-shadow: inset 0 0 0 2px #000; }
+  .health.ok .dot { background: var(--emerald); }
+  .health.bad .dot { background: var(--redstone); }
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  .stat { padding: 12px 14px; }
+  .stat .label { font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  .stat .value { font-size: 1.6rem; font-weight: bold; color: var(--gold); text-shadow: 2px 2px 0 #000; }
+  .note { margin: 8px 2px 0; font-size: .75rem; color: var(--muted); }
+
+  /* Layout */
+  .layout { flex: 1; display: grid; grid-template-columns: 290px 1fr; gap: 16px; padding: 0 20px 16px; }
+  aside { padding: 14px; align-self: start; }
+  aside h2, main h2 { margin: 0 0 10px; font-size: 1.05rem; text-shadow: 2px 2px 0 #000; }
+  .table-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .table-item {
+    cursor: pointer; padding: 10px; background: rgba(0,0,0,.35);
+    box-shadow: inset 0 0 0 2px #1d1208;
+  }
+  .table-item:hover { background: rgba(0,0,0,.5); }
+  .table-item.active { background: rgba(242,201,76,.18); box-shadow: inset 0 0 0 2px var(--gold); }
+  .table-item .name { font-weight: bold; }
+  .table-item .meta { font-size: .78rem; color: var(--muted); margin-top: 4px; }
+  .bar { height: 10px; margin-top: 6px; background: #1a1a1a; box-shadow: inset 0 0 0 2px #000; position: relative; }
+  .bar > span { display: block; height: 100%; background: linear-gradient(#7fe07f, #3a9b3a); box-shadow: inset 0 -2px 0 rgba(0,0,0,.3); }
+  .bar.warn > span { background: linear-gradient(#ffd866, #c99a1d); }
+  .bar.full > span { background: linear-gradient(#ff7a6a, #a3261a); }
+  .aside-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+
+  main { padding: 16px; min-width: 0; }
+  .search-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
+  .search-form label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: 4px; }
+  details.advanced { grid-column: 1 / -1; }
+  details.advanced summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+  .adv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+  .toolbar .count { color: var(--muted); font-size: .85rem; margin-left: auto; }
+
+  .results { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .result {
+    cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center;
+    padding: 9px 12px; background: rgba(0,0,0,.4); box-shadow: inset 0 0 0 2px #111;
+  }
+  .result:hover { background: rgba(80,60,30,.6); }
+  .result .key { font-weight: bold; color: var(--gold); white-space: nowrap; }
+  .result .preview { color: #d8cfbd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; }
+  .result .ver { font-size: .75rem; color: var(--muted); }
+  .empty { color: var(--muted); padding: 20px; text-align: center; }
+  .more-wrap { text-align: center; margin-top: 12px; }
+
+  .error {
+    margin: 10px 0; padding: 10px 12px; background: rgba(120,20,10,.7); color: #ffd9d4;
+    box-shadow: inset 0 0 0 2px var(--redstone);
+  }
+  .error:empty { display: none; }
+  .loading { color: var(--muted); }
+
+  /* Book overlay */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.72); display: none;
+    align-items: center; justify-content: center; padding: 16px; z-index: 10;
+  }
+  .overlay.open { display: flex; }
+  .book-wrap { width: min(900px, 100%); max-height: 100%; overflow: auto; }
+  .book {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 0; padding: 14px;
+    background: #6b3e1f;
+    box-shadow: inset 0 0 0 4px #2d1608, inset 8px 8px 0 0 #8a5530, 0 12px 0 0 rgba(0,0,0,.4);
+  }
+  .page {
+    background: var(--parchment);
+    background-image:
+      repeating-linear-gradient(0deg, rgba(120,90,40,.07) 0 2px, transparent 2px 6px),
+      linear-gradient(90deg, rgba(0,0,0,.08), transparent 12%, transparent 88%, rgba(0,0,0,.08));
+    color: var(--ink);
+    min-height: 380px;
+    padding: 22px 22px 46px;
+    position: relative;
+    box-shadow: inset 0 0 0 2px var(--parchment-dark);
+  }
+  .page.left { box-shadow: inset 0 0 0 2px var(--parchment-dark), inset -10px 0 12px -8px rgba(0,0,0,.35); }
+  .page.right { box-shadow: inset 0 0 0 2px var(--parchment-dark), inset 10px 0 12px -8px rgba(0,0,0,.35); }
+  .page h3 { margin: 0 0 4px; font-size: 1.2rem; word-break: break-all; }
+  .page .sub { font-size: .8rem; color: #6b5532; margin-bottom: 14px; }
+  .page .text {
+    white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
+    font-size: 1rem; line-height: 1.45;
+  }
+  .page .text.mono { font-size: .88rem; }
+  .page .pno { position: absolute; bottom: 14px; right: 20px; font-size: .8rem; color: #6b5532; }
+  .page .pno.l { right: auto; left: 20px; }
+  .book-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: center; margin-top: 14px; }
+  .book-controls .info { color: var(--text); font-size: .9rem; min-width: 140px; text-align: center; }
+  .toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+  .toggle input { width: 18px; height: 18px; accent-color: var(--emerald); }
+  .toast { color: var(--emerald); font-size: .85rem; min-width: 80px; }
+
+  /* Check dialog */
+  .panel { width: min(680px, 100%); max-height: 100%; overflow: auto; padding: 18px; }
+  .panel h2 { margin-top: 0; text-shadow: 2px 2px 0 #000; }
+  .issues { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 6px; }
+  .issue { padding: 8px 10px; background: rgba(0,0,0,.4); box-shadow: inset 0 0 0 2px #111; }
+  .issue .sev { font-weight: bold; margin-right: 6px; }
+  .issue.error .sev { color: #ff8a7a; }
+  .issue.warning .sev { color: var(--gold); }
+  .check-ok { color: var(--emerald); font-weight: bold; }
+  .check-bad { color: #ff8a7a; font-weight: bold; }
+
+  footer { text-align: center; padding: 12px; font-size: .85rem; color: var(--muted); }
+
+  /* Library mini map */
+  .map-wrap { margin: 0 20px 16px; padding: 14px; }
+  .map-wrap summary { cursor: pointer; font-weight: bold; text-shadow: 2px 2px 0 #000; font-size: 1.05rem; }
+  .map-body { display: grid; grid-template-columns: minmax(0, 560px) 1fr; gap: 16px; margin-top: 12px; align-items: start; }
+  #map { width: 100%; height: auto; image-rendering: pixelated; background: #0b0b12; box-shadow: inset 0 0 0 2px #000; cursor: pointer; touch-action: manipulation; }
+  .map-side { font-size: .85rem; color: var(--muted); }
+  .floors { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .floors .btn.active { background: #5a8c3a; }
+  .legend { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+  .legend span.sw { display: inline-block; width: 14px; height: 14px; vertical-align: middle; margin-right: 6px; box-shadow: inset 0 0 0 2px #000; }
+  .map-info { color: var(--text); min-height: 3em; margin-top: 10px; }
+
+  @media (max-width: 860px) {
+    .map-body { grid-template-columns: 1fr; }
+    .layout { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .search-form { grid-template-columns: 1fr; }
+    .adv-grid { grid-template-columns: 1fr; }
+    .book { grid-template-columns: 1fr; }
+    .page.right { display: none; }
+    .health { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="title-row">
+    <h1><img class="logo" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiIgc2hhcGUtcmVuZGVyaW5nPSJjcmlzcEVkZ2VzIj48cmVjdCB4PSI0IiB5PSIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iNSIgeT0iMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjYiIHk9IjEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI3IiB5PSIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iOCIgeT0iMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjkiIHk9IjEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxMCIgeT0iMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjExIiB5PSIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMyIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjQiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNkMjNhMmEiLz48cmVjdCB4PSI1IiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZDIzYTJhIi8+PHJlY3QgeD0iNiIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2QyM2EyYSIvPjxyZWN0IHg9IjciIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNkMjNhMmEiLz48cmVjdCB4PSI4IiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZDIzYTJhIi8+PHJlY3QgeD0iOSIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2QyM2EyYSIvPjxyZWN0IHg9IjEwIiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZDIzYTJhIi8+PHJlY3QgeD0iMTEiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNkMjNhMmEiLz48cmVjdCB4PSIxMiIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjMiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI0IiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTMyNjFhIi8+PHJlY3QgeD0iNSIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2VmZTJiZCIvPjxyZWN0IHg9IjYiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNlZmUyYmQiLz48cmVjdCB4PSI3IiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZWZlMmJkIi8+PHJlY3QgeD0iOCIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2VmZTJiZCIvPjxyZWN0IHg9IjkiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNlZmUyYmQiLz48cmVjdCB4PSIxMCIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2VmZTJiZCIvPjxyZWN0IHg9IjExIiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTMyNjFhIi8+PHJlY3QgeD0iMTIiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIzIiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iNCIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2QyM2EyYSIvPjxyZWN0IHg9IjUiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNkMjNhMmEiLz48cmVjdCB4PSI2IiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZDIzYTJhIi8+PHJlY3QgeD0iNyIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2QyM2EyYSIvPjxyZWN0IHg9IjgiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNmMmM5NGMiLz48cmVjdCB4PSI5IiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjZDIzYTJhIi8+PHJlY3QgeD0iMTAiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNkMjNhMmEiLz48cmVjdCB4PSIxMSIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2QyM2EyYSIvPjxyZWN0IHg9IjEyIiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMiIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjMiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI0IiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iNSIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjYiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI3IiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iOCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjkiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxMCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjExIiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMTIiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxMyIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjEiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIyIiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMyIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzRhMmMxNCIvPjxyZWN0IHg9IjQiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI1IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iNiIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2E0NmEzNCIvPjxyZWN0IHg9IjciIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI4IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iOSIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2E0NmEzNCIvPjxyZWN0IHg9IjEwIiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iMTEiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMiIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzRhMmMxNCIvPjxyZWN0IHg9IjEzIiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMTQiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxIiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMiIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzViNWI1YiIvPjxyZWN0IHg9IjMiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM1YjViNWIiLz48cmVjdCB4PSI0IiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjOWE5YTlhIi8+PHJlY3QgeD0iNSIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzlhOWE5YSIvPjxyZWN0IHg9IjYiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSI3IiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjOWE5YTlhIi8+PHJlY3QgeD0iOCIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzlhOWE5YSIvPjxyZWN0IHg9IjkiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSIxMCIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzlhOWE5YSIvPjxyZWN0IHg9IjExIiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjOWE5YTlhIi8+PHJlY3QgeD0iMTIiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM1YjViNWIiLz48cmVjdCB4PSIxMyIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzViNWI1YiIvPjxyZWN0IHg9IjE0IiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMSIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjIiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIzIiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjUiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSI2IiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iNyIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjgiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSI5IiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iMTAiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMSIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iI2E0NmEzNCIvPjxyZWN0IHg9IjEyIiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iMTMiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIxNCIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjEiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIyIiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMyIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjQiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI1IiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iNiIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjciIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI4IiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iOSIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjEwIiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iMTEiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSIxMiIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjEzIiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMTQiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxIiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjIiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMyIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI0IiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjUiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iNiIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI3IiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjgiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iOSIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMCIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMSIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSIxMiIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMyIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIxNCIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxIiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjIiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNWI1YjViIi8+PHJlY3QgeD0iMyIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM1YjViNWIiLz48cmVjdCB4PSI0IiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzlhOWE5YSIvPjxyZWN0IHg9IjUiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjOWE5YTlhIi8+PHJlY3QgeD0iNiIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSI3IiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzlhOWE5YSIvPjxyZWN0IHg9IjgiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjOWE5YTlhIi8+PHJlY3QgeD0iOSIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSIxMCIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSIxMSIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM5YTlhOWEiLz48cmVjdCB4PSIxMiIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM1YjViNWIiLz48cmVjdCB4PSIxMyIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM1YjViNWIiLz48cmVjdCB4PSIxNCIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxIiB5PSIxMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjIiIHk9IjEyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMyIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI0IiB5PSIxMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjUiIHk9IjEyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iNiIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSI3IiB5PSIxMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjgiIHk9IjEyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjYTQ2YTM0Ii8+PHJlY3QgeD0iOSIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMSIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMyIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIxNCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIxIiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjIiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjNGEyYzE0Ii8+PHJlY3QgeD0iMyIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSI0IiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjUiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iNiIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSI3IiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzdhNGEyMiIvPjxyZWN0IHg9IjgiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjN2E0YTIyIi8+PHJlY3QgeD0iOSIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiNhNDZhMzQiLz48cmVjdCB4PSIxMCIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMSIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM3YTRhMjIiLz48cmVjdCB4PSIxMiIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIxMyIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiM0YTJjMTQiLz48cmVjdCB4PSIxNCIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSIyIiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjMiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iNCIgeT0iMTQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI1IiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjYiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iNyIgeT0iMTQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYjEyMGEiLz48cmVjdCB4PSI4IiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIgZmlsbD0iIzFiMTIwYSIvPjxyZWN0IHg9IjkiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMTAiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMTEiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMTIiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PHJlY3QgeD0iMTMiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIiBmaWxsPSIjMWIxMjBhIi8+PC9zdmc+" alt="" width="36" height="36" style="image-rendering:pixelated;vertical-align:middle"> MinecraftDB Bibliothek</h1>
+    <span class="ro-badge pixel">LIVE DEMO · SAMPLE DATA</span>
+    <div class="health" id="health" title="API-Status">
+      <span class="dot pixel"></span><span id="health-text">prüfe…</span>
+    </div>
+  </div>
+  <div class="stats">
+    <div class="stat wood pixel"><div class="label">📜 Tabellen</div><div class="value" id="st-tables">–</div></div>
+    <div class="stat wood pixel"><div class="label">🛢️ Fässer</div><div class="value" id="st-barrels">–</div></div>
+    <div class="stat wood pixel"><div class="label">📖 Datensätze</div><div class="value" id="st-records">–</div></div>
+    <div class="stat wood pixel"><div class="label">📄 Seiten</div><div class="value" id="st-pages">–</div></div>
+  </div>
+  <p class="note" id="st-note"></p>
+  <div class="error" id="global-error" role="alert"></div>
+</header>
+
+<details class="map-wrap wood pixel" id="map-details" open>
+  <summary>🏛️ Void Library (Draufsicht)</summary>
+  <div class="map-body">
+    <canvas id="map" width="486" height="486" aria-label="Karte der Void Library"></canvas>
+    <div class="map-side">
+      <div class="floors" id="floors"></div>
+      <p>So sieht die Bibliothek von oben aus: in der Mitte die Eingangshalle, außen die Tabellenräume. Jedes Fass in den Wandregalen ist ein Kästchen. Tippe auf einen Raum, um die Tabelle zu öffnen.</p>
+      <ul class="legend">
+        <li><span class="sw" style="background:#9a6633"></span>2 Fässer übereinander</li>
+        <li><span class="sw" style="background:#c08a4e"></span>1 Fass</li>
+        <li><span class="sw" style="background:#4b3219"></span>freier Regalplatz (Bücherregal)</li>
+        <li><span class="sw" style="background:#8e2a22"></span>Teppich, Farbe = Füllstand</li>
+      </ul>
+      <div class="map-info" id="map-info">–</div>
+    </div>
+  </div>
+</details>
+
+<div class="layout">
+  <aside class="wood pixel">
+    <h2>🛢️ Tabellen</h2>
+    <ul class="table-list" id="table-list"><li class="loading">Lade…</li></ul>
+    <div class="aside-actions">
+      <button class="btn" id="btn-export" type="button" disabled>⬇ Export JSON</button>
+      <button class="btn" id="btn-check" type="button">🔍 Integritätscheck</button>
+      <button class="btn small" id="btn-refresh" type="button">↻ Aktualisieren</button>
+    </div>
+  </aside>
+
+  <main class="stone pixel">
+    <h2 id="main-title">Wähle eine Tabelle</h2>
+    <form class="search-form" id="search-form" autocomplete="off">
+      <div>
+        <label for="q">Volltext (q)</label>
+        <input type="text" id="q" placeholder="z. B. diamond" maxlength="200">
+      </div>
+      <div>
+        <label for="prefix">Key-Präfix</label>
+        <input type="text" id="prefix" placeholder="z. B. player_" maxlength="24">
+      </div>
+      <button class="btn" type="submit" id="btn-search" disabled>Suchen</button>
+      <details class="advanced">
+        <summary>Erweitert: Feldfilter (JSON)</summary>
+        <div class="adv-grid">
+          <div><label for="field">Feld</label><input type="text" id="field" placeholder="z. B. name" maxlength="100"></div>
+          <div><label for="equals">ist gleich</label><input type="text" id="equals" placeholder="z. B. Steve" maxlength="200"></div>
+        </div>
+      </details>
+    </form>
+    <div class="toolbar"><span class="count" id="count"></span></div>
+    <div class="error" id="search-error" role="alert"></div>
+    <ul class="results" id="results"></ul>
+    <div class="more-wrap"><button class="btn" id="btn-more" type="button" hidden>Mehr laden</button></div>
+  </main>
+</div>
+
+<footer><a href="../">← MinecraftDB</a> · This demo runs in your browser with sample data. The real viewer talks to the plugin's REST API.<br>Your data is stored in real Minecraft books. Please keep backups.<br><small>NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</small></footer>
+
+<!-- Book view -->
+<div class="overlay" id="book-overlay" role="dialog" aria-modal="true" aria-labelledby="book-title">
+  <div class="book-wrap">
+    <div class="book pixel">
+      <div class="page left">
+        <h3 id="book-title"></h3>
+        <div class="sub" id="book-sub"></div>
+        <div class="text" id="page-left"></div>
+        <div class="pno l" id="pno-left"></div>
+      </div>
+      <div class="page right">
+        <div class="text" id="page-right"></div>
+        <div class="pno" id="pno-right"></div>
+      </div>
+    </div>
+    <div class="book-controls">
+      <button class="btn" id="btn-prev" type="button" aria-label="Vorherige Seite">◀</button>
+      <span class="info" id="page-info"></span>
+      <button class="btn" id="btn-next" type="button" aria-label="Nächste Seite">▶</button>
+      <label class="toggle"><input type="checkbox" id="fmt-toggle"> Formatiert</label>
+      <button class="btn" id="btn-copy" type="button">📋 Kopieren</button>
+      <span class="toast" id="copy-toast" aria-live="polite"></span>
+      <button class="btn" id="btn-close" type="button">✕ Schließen</button>
+    </div>
+  </div>
+</div>
+
+<!-- Check dialog -->
+<div class="overlay" id="check-overlay" role="dialog" aria-modal="true" aria-labelledby="check-title">
+  <div class="panel wood pixel">
+    <h2 id="check-title">🔍 Integritätscheck</h2>
+    <div id="check-body" class="loading">Prüfe…</div>
+    <div style="text-align:right;margin-top:12px"><button class="btn" id="btn-check-close" type="button">Schließen</button></div>
+  </div>
+</div>
+
+<script src="mock-api.js"></script>
+<script>
+"use strict";
+(function () {
+  const PAGE_CHARS = 160;
+  const LIMIT = 50;
+  const $ = (id) => document.getElementById(id);
+  const fmtNum = (n) => (typeof n === "number" ? n.toLocaleString("de-DE") : "–");
+
+  const state = {
+    table: null,
+    stats: {},          // table name -> stats object
+    lastQuery: null,    // URLSearchParams without cursor
+    nextCursor: null,
+    shown: 0,
+    book: null,
+    searchId: 0
+  };
+
+  /* ---------- API ---------- */
+  class ApiError extends Error {
+    constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+  }
+
+  async function api(path) {
+    let resp;
+    try {
+      resp = await fetch("api/" + path, { headers: { "Accept": "application/json" }, cache: "no-store" });
+    } catch (e) {
+      throw new ApiError(0, "network", "Der Demo-Server ist nicht erreichbar.");
+    }
+    let data = null;
+    try { data = await resp.json(); } catch (e) { data = null; }
+    if (!resp.ok) {
+      const err = data && data.error ? data.error : {};
+      throw new ApiError(resp.status, err.code || "http_" + resp.status, err.message || ("HTTP " + resp.status));
+    }
+    if (data === null) throw new ApiError(resp.status, "bad_json", "Ungültige Antwort vom Server.");
+    return data;
+  }
+
+  function friendly(err) {
+    if (!(err instanceof ApiError)) return "Unerwarteter Fehler: " + String(err && err.message || err);
+    switch (err.code) {
+      case "upstream_unavailable": return "⚠ Die MinecraftDB-API ist gerade nicht erreichbar. Läuft der Minecraft-Server mit dem Plugin?";
+      case "network": return "⚠ " + err.message;
+      case "unauthorized": case "forbidden": return "🔒 Zugriff verweigert. Bitte API-Key des Demo-Servers prüfen.";
+      case "not_found": return "🔎 Nicht gefunden: " + err.message;
+      default: return "⚠ " + err.message + " (" + err.code + ")";
+    }
+  }
+
+  const enc = encodeURIComponent;
+
+  /* ---------- helpers ---------- */
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function showError(id, err) { $(id).textContent = err ? (typeof err === "string" ? err : friendly(err)) : ""; }
+  function valueToString(v) {
+    if (typeof v === "string") return v;
+    try { return JSON.stringify(v); } catch (e) { return String(v); }
+  }
+
+  /* Split into pages of PAGE_CHARS code points (surrogate pairs never split). */
+  function paginate(text) {
+    const pages = [];
+    for (let start = 0; start < text.length;) {
+      let end = Math.min(start + PAGE_CHARS, text.length);
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]) && /[\uDC00-\uDFFF]/.test(text[end])) end--;
+      pages.push(text.slice(start, end)); start = end;
+    }
+    if (pages.length === 0) pages.push("");
+    return pages;
+  }
+
+  /* ---------- health ---------- */
+  async function checkHealth() {
+    const box = $("health");
+    try {
+      const h = await api("health");
+      const ok = h && h.status === "ok";
+      box.className = "health " + (ok ? "ok" : "bad");
+      $("health-text").textContent = ok ? "API online" : "API: " + valueToString(h && h.status);
+    } catch (e) {
+      box.className = "health bad";
+      $("health-text").textContent = e.code === "upstream_unavailable" ? "API offline" : "API-Fehler";
+    }
+  }
+
+  /* ---------- stats & tables ---------- */
+  async function loadStats() {
+    showError("global-error", null);
+    try {
+      const s = await api("stats");
+      const t = s.totals || {};
+      $("st-tables").textContent = fmtNum(t.tables);
+      $("st-barrels").textContent = fmtNum(t.barrels);
+      $("st-records").textContent = fmtNum(t.records);
+      $("st-pages").textContent = fmtNum(t.pages);
+      const scanned = s.scanned_at ? "Stand: " + new Date(s.scanned_at).toLocaleString("de-DE") + ". " : "";
+      $("st-note").textContent = scanned + (s.note || "");
+      state.stats = {};
+      (s.tables || []).forEach((tb) => { if (tb && typeof tb.table === "string") state.stats[tb.table] = tb; });
+      renderTables((s.tables || []).map((tb) => tb.table));
+      drawMap();
+    } catch (e) {
+      showError("global-error", e);
+      // Fallback: try plain table list
+      try {
+        const l = await api("tables");
+        renderTables(l.tables || []);
+      } catch (e2) {
+        const list = $("table-list"); clear(list);
+        list.appendChild(el("li", "empty", "Keine Tabellen geladen."));
+      }
+    }
+  }
+
+  function renderTables(names) {
+    const list = $("table-list");
+    clear(list);
+    if (!names.length) { list.appendChild(el("li", "empty", "Keine Tabellen vorhanden.")); return; }
+    names.slice().sort().forEach((name) => {
+      const st = state.stats[name] || {};
+      const li = el("li", "table-item pixel");
+      li.tabIndex = 0;
+      li.setAttribute("role", "button");
+      li.dataset.table = name;
+      if (name === state.table) li.classList.add("active");
+      li.appendChild(el("div", "name", "📦 " + name));
+      if (typeof st.records === "number") {
+        const max = typeof st.max_records === "number" && st.max_records > 0 ? st.max_records : null;
+        li.appendChild(el("div", "meta",
+          fmtNum(st.records) + (max ? " / " + fmtNum(max) : "") + " Datensätze · " + fmtNum(st.barrels) + " Fässer"));
+        if (max) {
+          const ratio = Math.min(1, st.records / max);
+          const bar = el("div", "bar" + (ratio >= 0.95 ? " full" : ratio >= 0.75 ? " warn" : ""));
+          bar.title = Math.round(ratio * 100) + " % belegt";
+          const fill = el("span");
+          fill.style.width = (ratio * 100).toFixed(1) + "%";
+          bar.appendChild(fill);
+          li.appendChild(bar);
+        }
+      }
+      const pick = () => selectTable(name);
+      li.addEventListener("click", pick);
+      li.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+      list.appendChild(li);
+    });
+  }
+
+  function selectTable(name) {
+    state.table = name;
+    document.querySelectorAll(".table-item").forEach((n) => n.classList.toggle("active", n.dataset.table === name));
+    $("main-title").textContent = "📖 " + name;
+    $("btn-export").disabled = false;
+    $("btn-search").disabled = false;
+    drawMap();
+    runSearch(false);
+  }
+
+  /* ---------- library mini map (mirrors VoidLibrary.java geometry) ---------- */
+  const HALL = 25, ROOM = 16, R = 40, PX = 6;
+  const COLUMNS = [];
+  for (let v = 3; v <= 12; v++) COLUMNS.push([1, v]);
+  for (let u = 2; u <= 13; u++) COLUMNS.push([u, 14]);
+  for (let v = 12; v >= 3; v--) COLUMNS.push([14, v]);
+  const map = { floor: 1, cells: new Map() };
+
+  function xz(side, a, d) {
+    return side === 0 ? [a, -d] : side === 1 ? [d, a] : side === 2 ? [-a, d] : [-d, -a];
+  }
+  function roomCell(room, u, v) {
+    const side = Math.floor((room % 12) / 3), k = room % 3;
+    return xz(side, -24 + ROOM * k + u, HALL + v);
+  }
+  function libraryTables() {
+    return Object.values(state.stats).filter((t) => t && t.library && typeof t.library.room === "number");
+  }
+  function fillColor(ratio) {
+    if (ratio >= 0.95) return "#a3261a";
+    if (ratio >= 0.75) return "#b8861b";
+    if (ratio > 0) return "#3a8a3a";
+    return "#5a2a24";
+  }
+
+  function drawMap() {
+    const canvas = $("map");
+    if (!canvas.getContext) return;
+    const ctx = canvas.getContext("2d");
+    const tables = libraryTables();
+    const floors = [...new Set(tables.map((t) => t.library.floor))].sort((a, b) => a - b);
+    if (floors.length && !floors.includes(map.floor)) map.floor = floors[0];
+    const fl = $("floors"); clear(fl);
+    if (floors.length > 1) floors.forEach((f) => {
+      const b = el("button", "btn small" + (f === map.floor ? " active" : ""), "Etage " + f);
+      b.type = "button";
+      b.addEventListener("click", () => { map.floor = f; drawMap(); });
+      fl.appendChild(b);
+    });
+    map.cells = new Map();
+    const put = (x, y, color, room) => {
+      ctx.fillStyle = color; ctx.fillRect((x + R) * PX, (y + R) * PX, PX, PX);
+      if (room !== undefined) map.cells.set((x + R) + "," + (y + R), room);
+    };
+    ctx.fillStyle = "#0b0b12"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // faint stars: it is a void world
+    for (let i = 0; i < 70; i++) { ctx.fillStyle = "rgba(255,255,255," + (0.15 + (i % 5) * 0.08) + ")"; ctx.fillRect((i * 97) % canvas.width, (i * 61 + i * i) % canvas.height, 2, 2); }
+
+    const onFloor = tables.filter((t) => t.library.floor === map.floor);
+    const byRoom = new Map(onFloor.map((t) => [t.library.room, t]));
+    const base = (map.floor - 1) * 12;
+
+    // hall
+    for (let dx = -HALL; dx <= HALL; dx++) for (let dz = -HALL; dz <= HALL; dz++) {
+      const ax = Math.abs(dx), az = Math.abs(dz);
+      let c = ax === HALL || az === HALL ? "#2b2522" : ax <= 4 && az <= 4 ? "#7a5430" : ((dx + dz) & 1 ? "#4a2f1a" : "#523520");
+      if (ax !== HALL && az !== HALL && (((dx % 8) + 8) % 8) === 4 && (((dz % 8) + 8) % 8) === 4) c = "#e8a44a";
+      if (ax <= 1 && az <= 1) c = ax === 1 && az === 1 ? "#2a1a0c" : "#6b4a2b";
+      else if (ax <= 2 && az <= 2 && ax + az > 0) c = "#8e2a22";
+      put(dx, dz, c);
+    }
+
+    // empty room slots on this floor: faint outlines so free space is visible
+    for (let r = base; r < base + 12; r++) {
+      const t = byRoom.get(r);
+      if (!t) {
+        for (let u = 0; u < ROOM; u++) for (let v = 1; v < ROOM; v++) {
+          if (u === 0 || u === ROOM - 1 || v === ROOM - 1 || v === 1) { const [x, y] = roomCell(r, u, v); put(x, y, "rgba(255,255,255,.07)"); }
+        }
+        continue;
+      }
+      const ratio = t.max_records > 0 ? Math.min(1, t.records / t.max_records) : 0;
+      const selected = t.table === state.table;
+      for (let u = 0; u < ROOM; u++) for (let v = 1; v < ROOM; v++) {
+        const wall = u === 0 || u === ROOM - 1 || v === ROOM - 1;
+        const rim = u === 1 || u === ROOM - 2 || v === ROOM - 2 || v === 1;
+        let c = wall ? (selected ? "#f2c94c" : "#2e1d0f") : rim ? "#7a5430" : ((u + v) & 1 ? "#4a2f1a" : "#523520");
+        if (!wall && u >= 5 && u <= 10 && v >= 5 && v <= 11) c = fillColor(ratio);
+        const [x, y] = roomCell(r, u, v); put(x, y, c, r);
+      }
+      COLUMNS.forEach(([u, v], i) => {
+        const n = Math.max(0, Math.min(2, t.barrels - 2 * i));
+        const [x, y] = roomCell(r, u, v);
+        put(x, y, n === 2 ? "#9a6633" : n === 1 ? "#c08a4e" : "#4b3219", r);
+      });
+      // doorway into the hall
+      for (const u of [7, 8]) for (let d = 0; d <= 4; d++) { const [x, y] = roomCell(r, u, -d); put(x, y, d === 0 ? "#523520" : "#8e2a22"); }
+    }
+
+    // labels
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    onFloor.forEach((t) => {
+      const [x, y] = roomCell(t.library.room, 7.5, 8);
+      const cx = (x + R + 0.5) * PX, cy = (y + R + 0.5) * PX;
+      ctx.font = "bold 11px 'Courier New', monospace";
+      const name = t.table.length > 12 ? t.table.slice(0, 11) + "…" : t.table;
+      ctx.fillStyle = "#000"; ctx.fillText(name, cx + 1, cy - 5);
+      ctx.fillStyle = "#fff"; ctx.fillText(name, cx, cy - 6);
+      ctx.font = "10px 'Courier New', monospace";
+      const pct = t.max_records > 0 ? Math.round(100 * t.records / t.max_records) + "%" : "";
+      ctx.fillStyle = "#000"; ctx.fillText(pct, cx + 1, cy + 8);
+      ctx.fillStyle = "#f2c94c"; ctx.fillText(pct, cx, cy + 7);
+    });
+    ctx.font = "bold 12px 'Courier New', monospace"; ctx.fillStyle = "#f2c94c";
+    ctx.fillText("HALLE " + map.floor, R * PX + PX / 2, (R + 6) * PX);
+    ctx.fillStyle = "#b9ab90"; ctx.fillText("N", R * PX + PX / 2, 10);
+
+    const sel = state.table && state.stats[state.table];
+    $("map-info").textContent = !tables.length ? "Keine Tabellen in der Void Library."
+      : sel && sel.library ? "📦 " + sel.table + ": Raum " + (sel.library.room + 1) + ", Etage " + sel.library.floor + " · " + fmtNum(sel.barrels) + " / 64 Fässer · " + fmtNum(sel.records) + " Datensätze"
+      : onFloor.length + " von 12 Räumen auf Etage " + map.floor + " belegt.";
+  }
+
+  function roomAt(ev) {
+    const canvas = $("map");
+    const rect = canvas.getBoundingClientRect();
+    const gx = Math.floor((ev.clientX - rect.left) * canvas.width / rect.width / PX);
+    const gy = Math.floor((ev.clientY - rect.top) * canvas.height / rect.height / PX);
+    const room = map.cells.get(gx + "," + gy);
+    return room === undefined ? null : libraryTables().find((t) => t.library.room === room) || null;
+  }
+  $("map").addEventListener("click", (ev) => {
+    const t = roomAt(ev);
+    if (!t) return;
+    selectTable(t.table);
+    document.querySelector("main").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  $("map").addEventListener("mousemove", (ev) => {
+    const t = roomAt(ev);
+    $("map").title = t ? t.table + " · " + t.records + " Datensätze · " + t.barrels + " Fässer" : "";
+  });
+
+  /* ---------- search ---------- */
+  function buildQuery() {
+    const p = new URLSearchParams();
+    const add = (k, id) => { const v = $(id).value.trim(); if (v) p.set(k, v); };
+    add("q", "q"); add("prefix", "prefix");
+    const field = $("field").value.trim();
+    if (field) { p.set("field", field); p.set("equals", $("equals").value); }
+    p.set("limit", String(LIMIT));
+    return p;
+  }
+
+  async function runSearch(more) {
+    if (!state.table) return;
+    const searchId = ++state.searchId;
+    showError("search-error", null);
+    const list = $("results");
+    const moreBtn = $("btn-more");
+    if (!more) {
+      state.lastQuery = buildQuery();
+      state.nextCursor = null;
+      state.shown = 0;
+      clear(list);
+      list.appendChild(el("li", "loading", "Blättere durch die Bücher…"));
+    }
+    const p = new URLSearchParams(state.lastQuery);
+    if (more && state.nextCursor) p.set("cursor", state.nextCursor);
+    moreBtn.disabled = true;
+    const table = state.table;
+    try {
+      const r = await api("tables/" + enc(table) + "/search?" + p.toString());
+      if (table !== state.table || searchId !== state.searchId) return;
+      if (!more) clear(list);
+      const results = Array.isArray(r.results) ? r.results : [];
+      results.forEach((rec) => list.appendChild(renderResult(rec)));
+      state.shown += results.length;
+      state.nextCursor = typeof r.next_cursor === "string" && r.next_cursor ? r.next_cursor : null;
+      if (state.shown === 0) list.appendChild(el("li", "empty", "Keine Treffer. 🕸️"));
+      $("count").textContent = state.shown + (typeof r.total === "number" ? " von " + fmtNum(r.total) : "") + " Treffer";
+    } catch (e) {
+      if (searchId !== state.searchId) return;
+      if (!more) clear(list);
+      showError("search-error", e);
+    } finally {
+      if (searchId === state.searchId) {
+        moreBtn.hidden = !state.nextCursor;
+        moreBtn.disabled = false;
+      }
+    }
+  }
+
+  function renderResult(rec) {
+    const li = el("li", "result pixel");
+    li.tabIndex = 0;
+    li.setAttribute("role", "button");
+    li.appendChild(el("span", "key", "📕 " + valueToString(rec.key)));
+    const text = valueToString(rec.value);
+    li.appendChild(el("span", "preview", Array.from(text).slice(0, 120).join("")));
+    li.appendChild(el("span", "ver", "v" + valueToString(rec.version)));
+    const open = () => openBook(rec);
+    li.addEventListener("click", open);
+    li.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
+    return li;
+  }
+
+  /* ---------- book view ---------- */
+  function prettyIfJson(text) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed !== null && typeof parsed === "object") return JSON.stringify(parsed, null, 2);
+    } catch (e) { /* not JSON */ }
+    return null;
+  }
+
+  function openBook(rec) {
+    const raw = valueToString(rec.value);
+    const pretty = prettyIfJson(raw);
+    state.book = { raw, pretty, formatted: false, index: 0, pages: paginate(raw) };
+    $("book-title").textContent = valueToString(rec.key);
+    $("book-sub").textContent = "Version " + valueToString(rec.version) + " · " + fmtNum(Array.from(raw).length) + " Zeichen";
+    const tgl = $("fmt-toggle");
+    tgl.checked = false;
+    tgl.disabled = pretty === null;
+    tgl.parentElement.title = pretty === null ? "Wert ist kein gültiges JSON-Objekt" : "Nur Darstellung – gespeicherter Wert bleibt unverändert";
+    $("copy-toast").textContent = "";
+    $("book-overlay").classList.add("open");
+    renderBook();
+    $("btn-next").focus();
+  }
+
+  function spread() { return window.matchMedia("(max-width: 860px)").matches ? 1 : 2; }
+
+  function renderBook() {
+    const b = state.book;
+    if (!b) return;
+    const step = spread();
+    const total = b.pages.length;
+    b.index = Math.max(0, Math.min(b.index - (b.index % step), total - 1));
+    const left = b.pages[b.index];
+    const right = step === 2 ? b.pages[b.index + 1] : undefined;
+    $("page-left").textContent = left;
+    $("page-left").classList.toggle("mono", b.formatted);
+    $("page-right").textContent = right === undefined ? "" : right;
+    $("page-right").classList.toggle("mono", b.formatted);
+    $("pno-left").textContent = "Seite " + (b.index + 1) + " von " + total;
+    $("pno-right").textContent = right === undefined ? "" : "Seite " + (b.index + 2) + " von " + total;
+    const last = Math.min(total, b.index + step);
+    $("page-info").textContent = (step === 2 && last > b.index + 1 ? "Seiten " + (b.index + 1) + "–" + last : "Seite " + (b.index + 1)) + " / " + total;
+    $("btn-prev").disabled = b.index === 0;
+    $("btn-next").disabled = b.index + step >= total;
+  }
+
+  function turn(dir) {
+    const b = state.book; if (!b) return;
+    const step = spread();
+    const ni = b.index + dir * step;
+    if (ni < 0 || ni >= b.pages.length) return;
+    b.index = ni; renderBook();
+  }
+
+  function closeBook() { $("book-overlay").classList.remove("open"); state.book = null; }
+
+  async function copyValue() {
+    const b = state.book; if (!b) return;
+    const text = b.formatted && b.pretty !== null ? b.pretty : b.raw;
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+      document.body.removeChild(ta);
+    }
+    $("copy-toast").textContent = ok ? "✔ kopiert" : "✖ nicht möglich";
+    setTimeout(() => { $("copy-toast").textContent = ""; }, 1800);
+  }
+
+  /* ---------- export ---------- */
+  async function exportTable() {
+    if (!state.table) return;
+    const btn = $("btn-export");
+    btn.disabled = true;
+    const old = btn.textContent;
+    btn.textContent = "⏳ Exportiere…";
+    showError("search-error", null);
+    try {
+      const data = await api("tables/" + enc(state.table) + "/export");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      a.href = url;
+      a.download = "minecraftdb-" + state.table + "-" + stamp + ".json";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (e) {
+      showError("search-error", e);
+    } finally {
+      btn.textContent = old; btn.disabled = false;
+    }
+  }
+
+  /* ---------- integrity check ---------- */
+  async function runCheck() {
+    const body = $("check-body");
+    clear(body);
+    body.className = "loading";
+    body.textContent = "Prüfe alle Fässer und Bücher…";
+    $("check-overlay").classList.add("open");
+    $("btn-check-close").focus();
+    try {
+      const r = await api("check");
+      clear(body); body.className = "";
+      body.appendChild(el("p", r.ok ? "check-ok" : "check-bad", r.ok ? "✔ Alles in Ordnung." : "✖ Probleme gefunden."));
+      if (r.checked_at) body.appendChild(el("p", "note", "Geprüft: " + new Date(r.checked_at).toLocaleString("de-DE")));
+      const issues = Array.isArray(r.issues) ? r.issues : [];
+      if (issues.length) {
+        const ul = el("ul", "issues");
+        issues.forEach((it) => {
+          const sev = it.severity === "error" ? "error" : "warning";
+          const li = el("li", "issue " + sev);
+          li.appendChild(el("span", "sev", sev === "error" ? "FEHLER" : "WARNUNG"));
+          if (it.table) li.appendChild(el("strong", null, "[" + valueToString(it.table) + "] "));
+          li.appendChild(document.createTextNode(valueToString(it.message)));
+          ul.appendChild(li);
+        });
+        body.appendChild(ul);
+      } else if (r.ok) {
+        body.appendChild(el("p", null, "Keine Warnungen. 🎉"));
+      }
+    } catch (e) {
+      clear(body); body.className = "error"; body.textContent = friendly(e);
+    }
+  }
+
+  /* ---------- wiring ---------- */
+  $("search-form").addEventListener("submit", (ev) => { ev.preventDefault(); runSearch(false); });
+  $("btn-more").addEventListener("click", () => runSearch(true));
+  $("btn-export").addEventListener("click", exportTable);
+  $("btn-check").addEventListener("click", runCheck);
+  $("btn-check-close").addEventListener("click", () => $("check-overlay").classList.remove("open"));
+  $("btn-refresh").addEventListener("click", () => { checkHealth(); loadStats(); if (state.table) runSearch(false); });
+  $("btn-prev").addEventListener("click", () => turn(-1));
+  $("btn-next").addEventListener("click", () => turn(1));
+  $("btn-close").addEventListener("click", closeBook);
+  $("btn-copy").addEventListener("click", copyValue);
+  $("fmt-toggle").addEventListener("change", (ev) => {
+    const b = state.book; if (!b) return;
+    b.formatted = ev.target.checked && b.pretty !== null;
+    b.pages = paginate(b.formatted ? b.pretty : b.raw);
+    b.index = 0;
+    renderBook();
+  });
+  ["book-overlay", "check-overlay"].forEach((id) => {
+    $(id).addEventListener("click", (ev) => {
+      if (ev.target !== $(id)) return;
+      if (id === "book-overlay") closeBook(); else $(id).classList.remove("open");
+    });
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") { closeBook(); $("check-overlay").classList.remove("open"); }
+    if (state.book && $("book-overlay").classList.contains("open")) {
+      if (ev.key === "ArrowLeft") turn(-1);
+      if (ev.key === "ArrowRight") turn(1);
+    }
+  });
+  window.addEventListener("resize", () => { if (state.book) renderBook(); });
+
+  checkHealth();
+  loadStats();
+  setInterval(checkHealth, 30000);
+})();
+</script>
+</body>
+</html>
