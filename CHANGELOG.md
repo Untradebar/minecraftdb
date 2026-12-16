@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.0-rc1
+## 0.11.0
 
 One Paper plugin JAR serves both REST and the experimental MySQL text protocol. No companion process or separate SQL database required.
 

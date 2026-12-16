@@ -50,7 +50,7 @@ cd minecraftdb
 mvn clean package
 ```
 
-For WordPress or SQL writes, download [0.11.0-rc1 (experimental)](https://github.com/Untradebar/minecraftdb/releases/tag/v0.11.0-rc1). For the stable version, download the JAR from the [latest release](https://github.com/Untradebar/minecraftdb/releases/latest) (or build it with `mvn clean package`, output in `target/`) and copy it into your Paper server's `plugins/` directory, then restart. Use a disposable test world first.
+Download the JAR from the [latest release](https://github.com/Untradebar/minecraftdb/releases/latest) (or build it with `mvn clean package`, output in `target/`) and copy it into your Paper server's `plugins/` directory, then restart. Use a disposable test world first.
 
 ### 2. Create your first table
 
@@ -100,9 +100,9 @@ curl -H "Authorization: Bearer $MCDB_API_KEY" -H 'Content-Type: application/json
 
 SQL over your books (`SELECT` since 0.9.0, writes since 0.10.0): `SELECT` with `WHERE`, `GROUP BY`, aggregates and `ORDER BY`, plus `INSERT`, `UPDATE` and `DELETE`. Every row is still one written book, JSON fields are columns (`address.city`). [SQL reference](docs/REST_API.md#sql-queries).
 
-### Optional MySQL text protocol (0.11.0-rc1)
+### Optional MySQL text protocol (experimental)
 
-Install **one** `minecraftdb-0.11.0-rc1.jar` in Paper's `plugins/` directory. No separate bridge, SQL server or REST listener is required. Start once to generate `plugins/MinecraftDB/config.yml`. With Paper stopped, set `mysql.enabled: true` in the generated mapping and review `mysql.tables` (the twelve default WordPress tables). Only listed rooms are accessible. Restart Paper and connect via TCP loopback on port `13316`, database and user `minecraft`, using the generated `mysql.password`. Never share the config. REST remains independently configurable.
+Install **one** `minecraftdb-0.11.0.jar` in Paper's `plugins/` directory. No separate bridge, SQL server or REST listener is required. Start once to generate `plugins/MinecraftDB/config.yml`. With Paper stopped, set `mysql.enabled: true` in the generated mapping and review `mysql.tables` (the twelve default WordPress tables). Only listed rooms are accessible. Restart Paper and connect via TCP loopback on port `13316`, database and user `minecraft`, using the generated `mysql.password`. Never share the config. REST remains independently configurable.
 
 Migrating from a test bridge? Back up the world, config and exports, pause WordPress, stop the bridge and reuse its connection settings before restarting Paper. Keep only one plugin version installed. Check the listener log, existing posts and a draft before resuming traffic. Do not run two writers against the same rooms.
 
