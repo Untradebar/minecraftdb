@@ -23,6 +23,10 @@ public final class SqlTest {
         try { Sql.parse(sql).execute(ROWS); return null; } catch (Sql.SqlException e) { return e.getMessage(); }
     }
 
+    static String err2(String sql) {
+        try { Sql.parse(sql).plan(ROWS); return ""; } catch (Sql.SqlException e) { return e.getMessage(); }
+    }
+
     public static void main(String[] args) {
         // basics
         check(rows("SELECT * FROM t").size() == 5, "star returns all rows");
@@ -76,7 +80,22 @@ public final class SqlTest {
         check(Sql.parse("SHOW TABLES").showTables(), "show tables");
         check(Sql.parse("SELECT 1").table() == null && "players".equals(Sql.parse("SELECT key FROM players").table()), "table name");
         // errors
-        check(err("DELETE FROM t").contains("not supported"), "writes rejected");
+        check(err("DELETE FROM t").contains("WHERE"), "delete needs where");
+        check(err("DROP TABLE t").contains("not supported"), "ddl rejected");
+        // write plans (no writing here)
+        var del = Sql.parse("DELETE FROM t WHERE biome = 'desert'").plan(ROWS);
+        check(del.size() == 2 && del.get(0).value() == null && del.get(0).ifMatch() != null, "delete plan carries etags");
+        var up = Sql.parse("UPDATE t SET level = level * 2, home.z = 'n' WHERE key = 'player_bob'").plan(ROWS);
+        check(up.size() == 1 && up.get(0).value().equals("{\"name\":\"Bob\",\"level\":6,\"biome\":\"taiga\",\"home\":{\"x\":-5,\"y\":70,\"z\":\"n\"},\"vip\":false}"), "update keeps other fields " + up);
+        var ins = Sql.parse("INSERT INTO t (key, a.b, c) VALUES ('new_1', 1.50, NULL)").plan(ROWS);
+        check(ins.size() == 1 && ins.get(0).value().equals("{\"a\":{\"b\":1.5},\"c\":null}") && ins.get(0).ifNoneMatch(), "insert builds nested json " + ins);
+        check(Sql.parse("INSERT INTO t (key, value) VALUES ('note', 'x') ON CONFLICT DO NOTHING").plan(ROWS).isEmpty(), "on conflict skips");
+        check(err2("INSERT INTO t (key, value) VALUES ('note', 'x')").contains("already exists"), "duplicate key");
+        check(err2("INSERT INTO t (key, value) VALUES ('bad key!', 'x')").contains("invalid key"), "key validated");
+        check(err2("INSERT INTO t (key, name) VALUES ('k', Ada)").contains("constants"), "bare identifier in values");
+        check(err2("UPDATE t SET name = 'x' WHERE true").contains("not a JSON object"), "field update on text");
+        check(err2("UPDATE t SET version = 1 WHERE true").contains("version"), "version immutable");
+        check(err2("INSERT INTO t (key, value, name) VALUES ('k', 'v', 'n')").contains("not both"), "value and fields");
         check(err("SELECT * FROM t; DROP TABLE t").contains("Only one statement"), "single statement");
         check(err("SELECT FROM t") != null, "missing columns");
         check(err("SELECT name FROM t WHERE").contains("end of statement"), "error at end");

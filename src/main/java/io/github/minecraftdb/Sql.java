@@ -15,10 +15,20 @@ public final class Sql {
     public static final int MAX_SQL = 10_000;
     public static final int MAX_ROWS = 1000;
 
-    /** Parse error or runtime error, reported to clients as 400 invalid_sql. */
+    public static final int MAX_WRITES = 1000;
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
+
+    /** Parse error or runtime error. Reported as 400 invalid_sql unless a status is given. */
     public static final class SqlException extends RuntimeException {
-        public SqlException(String message) { super(message); }
+        public final int status; public final String code;
+        public SqlException(String message) { this(400, "invalid_sql", message); }
+        public SqlException(int status, String code, String message) { super(message); this.status = status; this.code = code; }
     }
+
+    public enum Kind { SELECT, SHOW, INSERT, UPDATE, DELETE }
+
+    /** One planned write. value == null deletes. ifMatch is the ETag read while planning (null for inserts). */
+    public record Write(String key, String value, String ifMatch, boolean ifNoneMatch, boolean skipIfExists) {}
 
     private Sql() {}
 
@@ -28,9 +38,15 @@ public final class Sql {
     public static final class Statement {
         final boolean showTables;
         final Select select;
-        Statement(boolean showTables, Select select) { this.showTables = showTables; this.select = select; }
+        final Mutation mutation;
+        Statement(boolean showTables, Select select) { this(showTables, select, null); }
+        Statement(boolean showTables, Select select, Mutation mutation) { this.showTables = showTables; this.select = select; this.mutation = mutation; }
         public boolean showTables() { return showTables; }
-        public String table() { return select == null ? null : select.table; }
+        public Kind kind() { return mutation != null ? mutation.kind : showTables ? Kind.SHOW : Kind.SELECT; }
+        public boolean isWrite() { return mutation != null; }
+        public String table() { return mutation != null ? mutation.table : select == null ? null : select.table; }
+        /** Writes for INSERT/UPDATE/DELETE, computed from all current rows of table(). Nothing is written here. */
+        public List<Write> plan(List<RestApi.Record> rows) { return mutation.plan(rows); }
         /** True when the statement needs record values, false when key/version are enough. */
         public boolean needsValues() { return select != null && select.needsValues; }
 
@@ -479,6 +495,110 @@ public final class Sql {
         }
     }
 
+    // ------------------------------------------------------------------ writes
+
+    record Target(Col col, List<String> path) {}
+    record Assignment(Target target, Expr expr) {}
+
+    static final class Mutation {
+        final Kind kind; final String table;
+        final List<Target> columns = new ArrayList<>();
+        final List<List<Expr>> values = new ArrayList<>();
+        final List<Assignment> sets = new ArrayList<>();
+        boolean doNothing;
+        Expr where;
+        Mutation(Kind kind, String table) { this.kind = kind; this.table = table; }
+
+        List<Write> plan(List<RestApi.Record> records) {
+            List<Write> out = new ArrayList<>();
+            if (kind == Kind.INSERT) {
+                Set<String> existing = new HashSet<>();
+                for (RestApi.Record r : records) existing.add(r.key());
+                Set<String> mine = new HashSet<>();
+                Ctx none = new Ctx(null, null);
+                int n = 0;
+                for (List<Expr> row : values) {
+                    n++;
+                    String key = null; String raw = null; JsonObject obj = new JsonObject();
+                    for (int c = 0; c < columns.size(); c++) {
+                        Target t = columns.get(c); Object v = row.get(c).eval(none);
+                        if (t.col == Col.KEY) {
+                            if (v == null) throw new SqlException("Row " + n + ": key cannot be NULL.");
+                            key = text(v);
+                        } else if (t.col == Col.VALUE) {
+                            if (v == null) throw new SqlException("Row " + n + ": value cannot be NULL.");
+                            raw = text(v);
+                        } else setPath(obj, t.path, toJson(v), n);
+                    }
+                    key = validKey(key, n);
+                    String value = raw != null ? raw : GSON.toJson(obj);
+                    validValue(value, key);
+                    if (!mine.add(key)) throw new SqlException("Key '" + key + "' appears twice in this INSERT.");
+                    if (existing.contains(key)) {
+                        if (doNothing) continue;
+                        throw new SqlException(409, "duplicate_key", "Key '" + key + "' already exists in " + table + ". Nothing was written. Use ON CONFLICT DO NOTHING to skip existing keys, or UPDATE.");
+                    }
+                    out.add(new Write(key, value, null, true, doNothing));
+                }
+            } else {
+                List<RestApi.Record> sorted = new ArrayList<>(records);
+                sorted.sort(Comparator.comparing(RestApi.Record::key));
+                for (RestApi.Record r : sorted) {
+                    Row row = new Row(r);
+                    if (!Boolean.TRUE.equals(bool(where.eval(new Ctx(row, null))))) continue;
+                    if (kind == Kind.DELETE) { out.add(new Write(r.key(), null, r.etag(), false, false)); continue; }
+                    String value;
+                    if (sets.get(0).target.col == Col.VALUE) {
+                        Object v = sets.get(0).expr.eval(new Ctx(row, null));
+                        if (v == null) throw new SqlException("value cannot be set to NULL (record " + r.key() + "). Use DELETE.");
+                        value = text(v);
+                    } else {
+                        JsonElement cur = row.json();
+                        if (cur == null || !cur.isJsonObject()) throw new SqlException("Record '" + r.key() + "' is not a JSON object, so its fields cannot be set. Nothing was written. Use SET value = '...' or narrow the WHERE.");
+                        List<JsonElement> computed = new ArrayList<>();
+                        for (Assignment a : sets) computed.add(toJson(a.expr.eval(new Ctx(row, null))));
+                        JsonObject copy = cur.getAsJsonObject().deepCopy();
+                        for (int k = 0; k < sets.size(); k++) setPath(copy, sets.get(k).target.path, computed.get(k), 0);
+                        value = GSON.toJson(copy);
+                    }
+                    validValue(value, r.key());
+                    if (!value.equals(r.value())) out.add(new Write(r.key(), value, r.etag(), false, false));
+                    else out.add(new Write(r.key(), null, null, false, true)); // unchanged: counted, not written
+                }
+            }
+            if (out.size() > MAX_WRITES) throw new SqlException("This statement would change " + out.size() + " records; the limit is " + MAX_WRITES + " per statement. Nothing was written.");
+            return out;
+        }
+    }
+
+    /** A Write with value == null and skipIfExists == true is an UPDATE that changes nothing. */
+    public static boolean unchanged(Write w) { return w.value() == null && w.ifMatch() == null && w.skipIfExists(); }
+
+    static String validKey(String key, int row) {
+        try { return BookCodec.name(key); }
+        catch (IllegalArgumentException e) { throw new SqlException("Row " + row + ": invalid key '" + abbreviate(String.valueOf(key)) + "'. Keys use 1-24 letters, numbers, _ or -."); }
+    }
+    static void validValue(String value, String key) {
+        try { BookCodec.encode(value); }
+        catch (IllegalArgumentException e) { throw new SqlException(413, "value_too_large", "Value for '" + key + "' does not fit into 100 book pages. Nothing was written."); }
+    }
+    static JsonElement toJson(Object v) {
+        if (v == null) return JsonNull.INSTANCE;
+        if (v instanceof Boolean b) return new JsonPrimitive(b);
+        if (v instanceof BigDecimal d) return new JsonPrimitive(jsonNumber(d));
+        return new JsonPrimitive(String.valueOf(v));
+    }
+    static void setPath(JsonObject root, List<String> path, JsonElement v, int row) {
+        JsonObject cur = root;
+        for (int k = 0; k < path.size() - 1; k++) {
+            JsonElement next = cur.get(path.get(k));
+            if (next == null || next.isJsonNull()) { JsonObject o = new JsonObject(); cur.add(path.get(k), o); cur = o; }
+            else if (next.isJsonObject()) cur = next.getAsJsonObject();
+            else throw new SqlException("Field '" + String.join(".", path.subList(0, k + 1)) + "' is not an object" + (row > 0 ? " (row " + row + ")" : "") + ".");
+        }
+        cur.add(path.get(path.size() - 1), v);
+    }
+
     private static Object normalize(Object o) { return o instanceof BigDecimal d ? d.stripTrailingZeros() : o; }
     private static List<Object> normalizeAll(List<Object> l) { List<Object> o = new ArrayList<>(l.size()); for (Object x : l) o.add(normalize(x)); return o; }
 
@@ -508,11 +628,14 @@ public final class Sql {
             Statement s;
             if (accept("SHOW")) { expect("TABLES"); s = new Statement(true, null); }
             else if (peek().is("SELECT")) s = new Statement(false, select());
+            else if (accept("INSERT")) s = new Statement(false, null, insert());
+            else if (accept("UPDATE")) s = new Statement(false, null, update());
+            else if (accept("DELETE")) s = new Statement(false, null, delete());
             else {
                 Tok k = peek();
-                if (k.type == T.IDENT && Set.of("INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER", "REPLACE", "TRUNCATE").contains(k.text.toUpperCase(Locale.ROOT)))
-                    throw new SqlException(k.text.toUpperCase(Locale.ROOT) + " is not supported yet. Only SELECT and SHOW TABLES; use the REST API to write.");
-                throw error("Expected SELECT or SHOW TABLES");
+                if (k.type == T.IDENT && Set.of("CREATE", "DROP", "ALTER", "REPLACE", "TRUNCATE").contains(k.text.toUpperCase(Locale.ROOT)))
+                    throw new SqlException(k.text.toUpperCase(Locale.ROOT) + " is not supported. Tables are created and dropped with the REST API or /mcdb.");
+                throw error("Expected SELECT, INSERT, UPDATE, DELETE or SHOW TABLES");
             }
             acceptSym(";");
             if (peek().type != T.EOF) throw error("Only one statement is allowed; unexpected input");
@@ -555,6 +678,98 @@ public final class Sql {
                     || s.items.stream().anyMatch(x -> x.expr.usesValue()) || s.groupBy.stream().anyMatch(Expr::usesValue)
                     || s.orderBy.stream().anyMatch(o -> o.expr.usesValue());
             return s;
+        }
+
+        String tableName() {
+            Tok k = next();
+            if (k.type != T.IDENT && k.type != T.QIDENT || k.type == T.IDENT && RESERVED.contains(k.text.toUpperCase(Locale.ROOT))) { i--; throw error("Expected a table name"); }
+            try { return BookCodec.name(k.text); } catch (IllegalArgumentException e) { throw new SqlException("Invalid table name '" + abbreviate(k.text) + "'. Names use 1-24 letters, numbers, _ or -."); }
+        }
+
+        /** Write target: key, value, version, or a JSON field path. */
+        Target target() {
+            Tok k = next();
+            if (k.type != T.IDENT && k.type != T.QIDENT || k.type == T.IDENT && RESERVED.contains(k.text.toUpperCase(Locale.ROOT))) { i--; throw error("Expected a column name"); }
+            List<String> path = new ArrayList<>(List.of(k.text)); boolean firstQuoted = k.type == T.QIDENT;
+            while (acceptSym(".")) {
+                Tok p = next();
+                if (p.type != T.IDENT && p.type != T.QIDENT) { i--; throw error("Expected a field name after '.'"); }
+                path.add(p.text);
+            }
+            if (path.size() == 1 && !firstQuoted) {
+                switch (path.get(0).toLowerCase(Locale.ROOT)) {
+                    case "key": return new Target(Col.KEY, null);
+                    case "value": return new Target(Col.VALUE, null);
+                    case "version": return new Target(Col.VERSION, null);
+                    default: break;
+                }
+            }
+            if (path.size() > 1 && !firstQuoted && path.get(0).equalsIgnoreCase("value")) path = path.subList(1, path.size());
+            return new Target(null, List.copyOf(path));
+        }
+
+        Mutation insert() {
+            expect("INTO");
+            Mutation m = new Mutation(Kind.INSERT, tableName());
+            if (acceptSym("(")) { do m.columns.add(target()); while (acceptSym(",")); expectSym(")"); }
+            else { m.columns.add(new Target(Col.KEY, null)); m.columns.add(new Target(Col.VALUE, null)); }
+            long keys = m.columns.stream().filter(c -> c.col == Col.KEY).count();
+            boolean raw = m.columns.stream().anyMatch(c -> c.col == Col.VALUE), fields = m.columns.stream().anyMatch(c -> c.col == null);
+            if (keys != 1) throw new SqlException("INSERT needs exactly one key column.");
+            if (m.columns.stream().anyMatch(c -> c.col == Col.VERSION)) throw new SqlException("version is managed by MinecraftDB and cannot be inserted.");
+            if (raw && fields) throw new SqlException("Insert either value or JSON fields, not both.");
+            if (!raw && !fields) throw new SqlException("INSERT needs a value column or at least one JSON field.");
+            Set<String> seen = new HashSet<>();
+            for (Target c : m.columns) if (!seen.add(c.col != null ? c.col.name() : "f:" + String.join("\u0000", c.path))) throw new SqlException("Column listed twice in INSERT.");
+            expect("VALUES");
+            do {
+                expectSym("(");
+                List<Expr> row = new ArrayList<>();
+                do row.add(expr()); while (acceptSym(","));
+                expectSym(")");
+                if (row.size() != m.columns.size()) throw new SqlException("VALUES row " + (m.values.size() + 1) + " has " + row.size() + " values for " + m.columns.size() + " columns.");
+                for (Expr e : row) if (e.usesValue() || e.containsAggregate() || e instanceof Column) throw new SqlException("VALUES may only contain constants and functions of constants.");
+                m.values.add(row);
+            } while (acceptSym(","));
+            if (accept("ON")) {
+                expect("CONFLICT");
+                if (acceptSym("(")) { expect("KEY"); expectSym(")"); }
+                expect("DO"); expect("NOTHING");
+                m.doNothing = true;
+            }
+            return m;
+        }
+
+        Mutation update() {
+            Mutation m = new Mutation(Kind.UPDATE, tableName());
+            expect("SET");
+            do {
+                Target t = target();
+                expectSym("=");
+                Expr e = expr();
+                if (e.containsAggregate()) throw new SqlException("Aggregates are not allowed in SET.");
+                if (t.col == Col.KEY) throw new SqlException("Keys cannot be changed. Insert a new record and delete the old one.");
+                if (t.col == Col.VERSION) throw new SqlException("version is managed by MinecraftDB and cannot be set.");
+                m.sets.add(new Assignment(t, e));
+            } while (acceptSym(","));
+            boolean raw = m.sets.stream().anyMatch(a -> a.target.col == Col.VALUE);
+            if (raw && m.sets.size() > 1) throw new SqlException("SET value replaces the whole record; do not combine it with JSON fields.");
+            m.where = requiredWhere("UPDATE");
+            return m;
+        }
+
+        Mutation delete() {
+            expect("FROM");
+            Mutation m = new Mutation(Kind.DELETE, tableName());
+            m.where = requiredWhere("DELETE");
+            return m;
+        }
+
+        Expr requiredWhere(String what) {
+            if (!accept("WHERE")) throw new SqlException(what + " needs a WHERE clause. Write WHERE true to affect every record on purpose.");
+            Expr e = expr();
+            if (e.containsAggregate()) throw new SqlException("Aggregates are not allowed in WHERE.");
+            return e;
         }
 
         long count(String what) {

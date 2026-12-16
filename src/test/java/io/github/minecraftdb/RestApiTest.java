@@ -105,6 +105,48 @@ public final class RestApiTest {
         JsonObject health=json(request("GET","/api/v1/check",null,true));
         check(health.get("ok").getAsBoolean() && health.getAsJsonArray("issues").isEmpty(),"check response");
     }
+    private static HttpResponse<String> sql(String statement) throws Exception {
+        JsonObject o=new JsonObject(); o.addProperty("sql",statement);
+        return request("POST","/api/v1/sql",o.toString(),true);
+    }
+    private static void sqlWriteTests() throws Exception {
+        check(request("POST","/api/v1/tables/sqlw",null,true).statusCode()==201,"sql write table");
+        var ins=sql("INSERT INTO sqlw (key, name, level, home.x) VALUES ('a', 'Ada', 12, 5), ('b', 'Bob', 3, NULL)");
+        check(ins.statusCode()==200 && json(ins).get("affected").getAsInt()==2 && json(ins).get("statement").getAsString().equals("INSERT"),"insert "+ins.body());
+        check(request("GET","/api/v1/tables/sqlw/records/a",null,true).body().contains("{\\\"name\\\":\\\"Ada\\\",\\\"level\\\":12,\\\"home\\\":{\\\"x\\\":5}}"),"insert builds json");
+        check(sql("SELECT home.x FROM sqlw WHERE key = 'a'").body().contains("[[5]]"),"insert readable by select");
+        var dup=sql("INSERT INTO sqlw (key, name) VALUES ('c', 'Cy'), ('a', 'Again')");
+        check(dup.statusCode()==409 && dup.body().contains("duplicate_key"),"duplicate key rejected "+dup.body());
+        check(sql("SELECT COUNT(*) FROM sqlw").body().contains("[[2]]"),"rejected insert wrote nothing");
+        var skip=sql("INSERT INTO sqlw (key, name) VALUES ('c', 'Cy'), ('a', 'Again') ON CONFLICT DO NOTHING");
+        check(skip.statusCode()==200 && json(skip).get("affected").getAsInt()==1,"on conflict do nothing "+skip.body());
+        check(sql("SELECT name FROM sqlw WHERE key='a'").body().contains("Ada"),"existing row untouched");
+        var up=sql("UPDATE sqlw SET level = level + 1, home.y = 64 WHERE name = 'Ada'");
+        check(up.statusCode()==200 && json(up).get("affected").getAsInt()==1,"update "+up.body());
+        var a=request("GET","/api/v1/tables/sqlw/records/a",null,true);
+        check(a.body().contains("\"version\":2") && a.body().contains("\\\"level\\\":13") && a.body().contains("\\\"y\\\":64"),"update applied "+a.body());
+        check(sql("UPDATE sqlw SET level = 1").statusCode()==400,"update needs where");
+        check(sql("DELETE FROM sqlw").statusCode()==400,"delete needs where");
+        check(sql("UPDATE sqlw SET key = 'z' WHERE true").statusCode()==400,"key immutable");
+        var del=sql("DELETE FROM sqlw WHERE level < 5");
+        check(del.statusCode()==200 && json(del).get("affected").getAsInt()==1 && del.body().contains("\"b\""),"delete "+del.body());
+        check(request("GET","/api/v1/tables/sqlw/records/b",null,true).statusCode()==404,"deleted");
+        check(sql("INSERT INTO sqlw VALUES ('raw', 'plain text')").statusCode()==200,"insert raw value");
+        check(request("GET","/api/v1/tables/sqlw/records/raw",null,true).body().contains("\"value\":\"plain text\""),"raw value stored as is");
+        var notJson=sql("UPDATE sqlw SET name = 'x' WHERE true");
+        check(notJson.statusCode()==400 && notJson.body().contains("not a JSON object"),"field update on text refused "+notJson.body());
+        check(request("GET","/api/v1/tables/sqlw/records/a",null,true).body().contains("\"version\":2"),"refused update wrote nothing");
+        check(sql("UPDATE sqlw SET value = 'replaced' WHERE key = 'raw'").statusCode()==200 && request("GET","/api/v1/tables/sqlw/records/raw",null,true).body().contains("replaced"),"set value");
+        var same=sql("UPDATE sqlw SET value = 'replaced' WHERE key = 'raw'");
+        check(json(same).get("affected").getAsInt()==1 && request("GET","/api/v1/tables/sqlw/records/raw",null,true).body().contains("\"version\":2"),"unchanged update does not write");
+        check(sql("INSERT INTO missing (key, value) VALUES ('k','v')").statusCode()==404,"insert into missing table");
+        StringBuilder many=new StringBuilder("INSERT INTO sqlw (key, n) VALUES ");
+        for (int i=0;i<30;i++) many.append(i==0?"":", ").append("('m").append(i).append("', ").append(i).append(")");
+        var full=sql(many.toString());
+        check(full.statusCode()==409 && full.body().contains("table_full") && full.body().contains("after "),"table full reports progress "+full.body());
+        check(request("DELETE","/api/v1/tables/sqlw?force=true",null,true).statusCode()==204,"cleanup sqlw");
+    }
+
     public static void main(String[] args) throws Exception {
         Map<String,Map<String,RestApi.Record>> data=new HashMap<>();
         data.put("test",new LinkedHashMap<>());
@@ -216,8 +258,9 @@ public final class RestApiTest {
             check(sq.statusCode()==200 && json(sq).getAsJsonArray("rows").size()==1 && sq.body().contains("[\"p1\",\"Ada\"]"),"sql select "+sq.body());
             check(request("POST","/api/v1/sql","{\"sql\":\"SHOW TABLES\"}",true).body().contains("\"test\""),"sql show tables");
             check(request("POST","/api/v1/sql","{\"sql\":\"SELECT * FROM missing\"}",true).statusCode()==404,"sql missing table");
-            var sqlBad=request("POST","/api/v1/sql","{\"sql\":\"DELETE FROM test\"}",true);
-            check(sqlBad.statusCode()==400 && sqlBad.body().contains("invalid_sql"),"sql write rejected");
+            var sqlBad=request("POST","/api/v1/sql","{\"sql\":\"DROP TABLE test\"}",true);
+            check(sqlBad.statusCode()==400 && sqlBad.body().contains("invalid_sql"),"sql ddl rejected");
+            sqlWriteTests();
             check(request("POST","/api/v1/sql","{\"query\":1}",true).statusCode()==400,"sql bad body");
             check(request("GET","/api/v1/sql",null,true).statusCode()==405,"sql needs POST");
             request("DELETE","/api/v1/tables/test/records/p1",null,true); request("DELETE","/api/v1/tables/test/records/p2",null,true);

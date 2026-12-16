@@ -32,7 +32,7 @@
 | 🛢️ Store | 🔎 Explore | 🛡️ Inspect |
 | --- | --- | --- |
 | Automatically place and expand barrels | Search text, key prefixes and JSON fields | Read-only integrity checks |
-| Read/write/delete over authenticated HTTP, read-only SQL | Cursor pagination with stable key sorting | Barrel, record and page statistics |
+| Read/write/delete over authenticated HTTP or SQL | Cursor pagination with stable key sorting | Barrel, record and page statistics |
 | Conditional writes with ETags | Right-click books to read them in-game | JSON export and preview-first import |
 | Keep payloads in real books | A local browser demo with a book reader | Backups remain your responsibility |
 
@@ -98,7 +98,7 @@ curl -H "Authorization: Bearer $MCDB_API_KEY" -H 'Content-Type: application/json
   "$API/sql"
 ```
 
-Read-only SQL over your books: `WHERE`, `GROUP BY`, aggregates, `ORDER BY`, `LIMIT`. JSON fields are columns (`address.city`). [SQL reference](docs/REST_API.md#sql-queries).
+SQL over your books: `SELECT` with `WHERE`, `GROUP BY`, aggregates and `ORDER BY`, plus `INSERT`, `UPDATE` and `DELETE`. Every row is still one written book, JSON fields are columns (`address.city`). [SQL reference](docs/REST_API.md#sql-queries).
 
 For remote access use a TLS reverse proxy with access controls and limits. Do not expose the plain HTTP listener to the internet or embed the bearer key in a public frontend.
 

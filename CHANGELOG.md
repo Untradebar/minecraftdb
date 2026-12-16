@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+
+- SQL writes: `INSERT` (JSON fields or raw value, `ON CONFLICT DO NOTHING`), `UPDATE … SET field = …` (keeps other fields), `DELETE`. `UPDATE`/`DELETE` require `WHERE`. Statements are planned and validated before writing, each write is guarded by the record's ETag, at most 1000 changes per statement.
+
 ## 0.9.0
 
 - New `POST /api/v1/sql`: read-only SQL (`SELECT`, `WHERE`, `GROUP BY`, `HAVING`, aggregates, `ORDER BY`, `LIMIT`/`OFFSET`, `DISTINCT`, `SHOW TABLES`). JSON fields of a value are columns, nested with dots. Results are capped at 1000 rows. No external dependencies.

@@ -21,7 +21,7 @@ Default base URL: `http://127.0.0.1:8765/api/v1`. Every route requires `Authoriz
 | GET | `/tables/{table}/export` | Download a JSON table export |
 | POST | `/tables/{table}/import` | Preview an import (200), or start an import job with `?apply=true` (202) |
 | GET | `/jobs/{id}` | Import job progress |
-| POST | `/sql` | Read-only SQL query, body `{ "sql": "SELECT …" }` |
+| POST | `/sql` | SQL: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `SHOW TABLES`. Body `{ "sql": "…" }` |
 
 Names use `[a-zA-Z0-9_-]{1,24}`. Values are strings, including serialized JSON. A value can occupy up to 100 data pages of 160 UTF-16 code units, with surrogate pairs kept together. Tables automatically expand until `storage.max-barrels-per-table` (64 by default).
 
@@ -81,7 +81,7 @@ Keys come from an in-memory index per table (see Performance). A `prefix`-only s
 
 ## SQL queries
 
-`POST /sql` runs one read-only SQL statement. Body: `{"sql": "..."}`.
+`POST /sql` runs one SQL statement. Body: `{"sql": "..."}`.
 
 ```sh
 curl -H "Authorization: Bearer $MCDB_API_KEY" -H 'Content-Type: application/json' \
@@ -106,7 +106,27 @@ Supported:
 - `ORDER BY` a column alias or position (`ORDER BY 2 DESC`). `NULL` sorts last ascending and first descending, like PostgreSQL
 - Numbers stored as JSON strings (`"7"`) compare numerically against numbers. Text comparison is case-sensitive, use `ILIKE` or `LOWER()` otherwise
 
-Not supported (yet): joins, subqueries, writes (`INSERT`/`UPDATE`/`DELETE` return 400 `invalid_sql`, use the record routes), more than one statement. Without `ORDER BY` rows come back sorted by key. Results stop at 1000 rows with `"truncated": true`, a `LIMIT` of your own does not count as truncation.
+Not supported (yet): joins, subqueries, `CREATE`/`DROP` (use the table routes), more than one statement. Without `ORDER BY` rows come back sorted by key. Results stop at 1000 rows with `"truncated": true`, a `LIMIT` of your own does not count as truncation.
+
+### Writing with SQL
+
+```sql
+INSERT INTO players (key, name, level, home.x) VALUES ('ada', 'Ada', 12, 5), ('bob', 'Bob', 3, NULL);
+INSERT INTO notes VALUES ('todo', 'plain text works too');          -- columns default to (key, value)
+INSERT INTO players (key, name) VALUES ('ada', 'Ada') ON CONFLICT DO NOTHING;
+UPDATE players SET level = level + 1, home.y = 64 WHERE name = 'Ada';
+UPDATE notes SET value = 'replaced' WHERE key = 'todo';
+DELETE FROM players WHERE level < 5;
+```
+
+Every inserted or updated row is one written book, exactly like `PUT`. Rules that keep the books safe:
+
+- `INSERT` builds a JSON object from the listed fields (dots nest), or stores `value` as is. An existing key fails the whole statement with 409 `duplicate_key` before anything is written, unless `ON CONFLICT DO NOTHING` skips it.
+- `UPDATE … SET field = …` changes only the named fields and keeps the rest of the object. `SET value = …` replaces the whole value. Keys and `version` cannot be set.
+- `UPDATE` and `DELETE` require `WHERE`. Write `WHERE true` if you really mean every record.
+- The statement is planned completely first (all values validated, at most 1000 changes). Each write carries the ETag that was read while planning, so a record changed meanwhile is never overwritten: the statement stops with 409 `conflict`.
+- Up to 256 changes are applied in one server tick, so no other request interleaves. Bigger statements are applied in batches; if one fails (e.g. `table_full`), the error says how many changes were already applied.
+- Response: `{"statement":"UPDATE","affected":1,"keys":["ada"],...}`. An update that leaves a record unchanged counts as affected but does not rewrite the book.
 
 A query reads the whole table, in the same small world-thread batches as search and export, and evaluates on the HTTP worker. Errors return 400 `invalid_sql` with the position of the problem, unknown tables 404 `table_not_found`.
 

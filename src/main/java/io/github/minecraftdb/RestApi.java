@@ -185,7 +185,7 @@ public final class RestApi implements AutoCloseable {
         finally { x.close(); }
     }
 
-    /** POST /sql {"sql":"SELECT ..."}: read-only queries, evaluated on the HTTP worker over batched world-thread reads. */
+    /** POST /sql {"sql":"..."}: one SELECT, INSERT, UPDATE, DELETE or SHOW TABLES. Reads are batched world-thread calls, evaluation runs on the HTTP worker. */
     @SuppressWarnings("unchecked")
     private Map<String,Object> sql(byte[] bytes) throws Exception {
         String text;
@@ -203,11 +203,49 @@ public final class RestApi implements AutoCloseable {
             else if (st.table()==null) out=st.execute(List.of());
             else {
                 List<String> keys=new ArrayList<>((List<String>)dispatcher.call(() -> db.keys(st.table())));
-                out=st.execute(fetch(st.table(),keys));
+                List<Record> rows=fetch(st.table(),keys);
+                out=st.isWrite() ? applyWrites(st,st.plan(rows)) : st.execute(rows);
             }
             out.put("elapsed_ms",(System.nanoTime()-started)/1_000_000);
             return out;
-        } catch (Sql.SqlException e) { throw new ApiException(400,"invalid_sql",e.getMessage()); }
+        } catch (Sql.SqlException e) { throw new ApiException(e.status,e.code,e.getMessage()); }
+    }
+
+    /** Writes per world-thread call. A statement up to this size is applied in one tick, so no other request interleaves. */
+    static final int WRITE_BATCH = 256;
+
+    /** Applies a planned INSERT/UPDATE/DELETE. Each write carries the ETag read while planning, so concurrent changes are never overwritten. */
+    private Map<String,Object> applyWrites(Sql.Statement st,List<Sql.Write> plan) throws Exception {
+        String table=st.table();
+        int[] applied={0}, skipped={0};
+        List<String> keys=new ArrayList<>();
+        for (int i=0;i<plan.size();i+=WRITE_BATCH) {
+            List<Sql.Write> batch=plan.subList(i,Math.min(plan.size(),i+WRITE_BATCH));
+            dispatcher.call(() -> {
+                for (Sql.Write w:batch) {
+                    if (Sql.unchanged(w)) { applied[0]++; keys.add(w.key()); continue; }
+                    try {
+                        if (w.value()==null) db.delete(table,w.key(),w.ifMatch());
+                        else db.put(table,w.key(),w.value(),w.ifMatch(),w.ifNoneMatch());
+                    } catch (ApiException e) {
+                        if (w.skipIfExists() && e.status==412) { skipped[0]++; continue; }
+                        boolean conflict=e.status==412 || e.status==404 && "record_not_found".equals(e.code);
+                        throw new ApiException(conflict?409:e.status,conflict?"conflict":e.code,
+                            st.kind()+" stopped at '"+w.key()+"' after "+applied[0]+" of "+plan.size()+" changes: "
+                            +(conflict?"the record changed meanwhile.":e.getMessage())+" Already applied changes stay applied.");
+                    }
+                    applied[0]++; keys.add(w.key());
+                }
+                return null;
+            });
+        }
+        Map<String,Object> out=new LinkedHashMap<>();
+        out.put("statement",st.kind().name());
+        out.put("columns",List.of()); out.put("rows",List.of()); out.put("row_count",0); out.put("truncated",false);
+        out.put("affected",applied[0]);
+        if (skipped[0]>0) out.put("skipped",skipped[0]);
+        out.put("keys",keys);
+        return out;
     }
 
     /** Reads values in FETCH_BATCH sized world-thread calls so no single tick copies a whole table. */
