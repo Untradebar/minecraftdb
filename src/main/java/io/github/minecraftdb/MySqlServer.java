@@ -277,7 +277,7 @@ final class MySqlServer implements AutoCloseable {
             if (seq == 0) seq = 1;
             ByteArrayOutputStream b = new ByteArrayOutputStream();
             b.write(0); lenenc(b, affected); lenenc(b, insertId); int2(b, STATUS_AUTOCOMMIT); int2(b, 0);
-            if (info != null) b.write(info.getBytes(StandardCharsets.UTF_8));
+            // Omit optional OK text: mysqlnd may interpret it as a length-encoded field.
             writePacket(b.toByteArray()); out.flush();
         }
         void eof() throws IOException {
