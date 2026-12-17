@@ -33,16 +33,23 @@ final class MySqlServer implements AutoCloseable {
     private final SecureRandom random = new SecureRandom();
     private volatile boolean closed;
     private final boolean logQueries;
+    private final javax.net.ssl.SSLContext tls;
+    private final InetAddress client;
 
     MySqlServer(String host, int port, String user, String password, MyEngine engine, Logger log, boolean logQueries) throws IOException {
+        this(host, port, user, password, engine, log, logQueries, null, null);
+    }
+
+    MySqlServer(String host, int port, String user, String password, MyEngine engine, Logger log, boolean logQueries,
+                javax.net.ssl.SSLContext tls, InetAddress client) throws IOException {
+        this.tls = tls;
+        this.client = client;
         if (password == null || password.length() < 12) throw new IllegalArgumentException("mysql.password must have at least 12 characters");
         this.engine = engine; this.user = user; this.log = log; this.logQueries = logQueries;
         this.passwordSha1Sha1 = sha1(sha1(password.getBytes(StandardCharsets.UTF_8)));
-        server = new ServerSocket();
-        server.setReuseAddress(true);
         InetAddress addr = InetAddress.getByName(host);
-        if (!addr.isLoopbackAddress()) throw new IllegalArgumentException("MySQL requires loopback");
-        server.bind(new InetSocketAddress(addr, port), 50);
+        if (!addr.isLoopbackAddress() && (tls == null || client == null)) throw new IllegalArgumentException("Remote MySQL requires TLS and a client address");
+        server = new ServerSocket(port, 50, addr);
     }
 
     int port() { return server.getLocalPort(); }
@@ -52,6 +59,7 @@ final class MySqlServer implements AutoCloseable {
             while (!closed) {
                 try {
                     Socket s = server.accept();
+                    if (closed || client != null && !client.equals(s.getInetAddress())) { s.close(); continue; }
                     if (open.size() >= MAX_CONNECTIONS) {
                         try (s) { Conn c = new Conn(s, 0); c.error(1040, "08004", "Too many connections"); } catch (IOException ignored) {}
                         continue;
@@ -81,15 +89,15 @@ final class MySqlServer implements AutoCloseable {
 
     /** One client connection. */
     final class Conn {
-        final Socket socket; final InputStream in; final OutputStream out; final long id;
+        final Socket socket; InputStream in; OutputStream out; final long id;
         int seq; int clientCaps;
         final MyEngine.Session ses;
 
         Conn(Socket s, long id) throws IOException {
             this.socket = s; this.id = id;
             s.setTcpNoDelay(true);
-            s.setSoTimeout(8 * 3600 * 1000);
-            in = new BufferedInputStream(s.getInputStream());
+            s.setSoTimeout(10000);
+            in = s.getInputStream();
             out = new BufferedOutputStream(s.getOutputStream(), 65536);
             ses = new MyEngine.Session(id, engine.database);
         }
@@ -97,6 +105,7 @@ final class MySqlServer implements AutoCloseable {
         void run() {
             try {
                 if (!handshake()) return;
+                socket.setSoTimeout(300000);
                 while (true) {
                     byte[] p = readPacket();
                     if (p == null || p.length == 0) return;
@@ -104,7 +113,7 @@ final class MySqlServer implements AutoCloseable {
                     switch (cmd) {
                         case 0x01 -> { return; } // COM_QUIT
                         case 0x0e -> ok(0, 0, null); // COM_PING
-                        case 0x02 -> { ses.db = new String(p, 1, p.length - 1, StandardCharsets.UTF_8); ok(0, 0, null); } // COM_INIT_DB
+                        case 0x02 -> { if (engine.database.equals(new String(p, 1, p.length - 1, StandardCharsets.UTF_8))) ok(0, 0, null); else error(1049, "42000", "Unknown database"); } // COM_INIT_DB
                         case 0x03 -> query(new String(p, 1, p.length - 1, StandardCharsets.UTF_8));
                         case 0x04 -> fieldList(p);
                         case 0x09 -> { seq = 1; writePacket(("Uptime: " + java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime() / 1000 + "  Threads: " + open.size()).getBytes(StandardCharsets.UTF_8)); out.flush(); }
@@ -129,7 +138,7 @@ final class MySqlServer implements AutoCloseable {
             b.write(MyEngine.VERSION.getBytes(StandardCharsets.US_ASCII)); b.write(0);
             int4(b, (int) id);
             b.write(salt, 0, 8); b.write(0);
-            int2(b, SERVER_CAPS & 0xffff);
+            int2(b, (SERVER_CAPS | (tls == null ? 0 : CLIENT_SSL)) & 0xffff);
             b.write(UTF8MB4);
             int2(b, STATUS_AUTOCOMMIT);
             int2(b, SERVER_CAPS >>> 16);
@@ -142,6 +151,20 @@ final class MySqlServer implements AutoCloseable {
 
             byte[] r = readPacket();
             if (r == null) return false;
+            if (tls != null) {
+                if (r.length != 32 || (new Reader(r).int4() & CLIENT_SSL) == 0) {
+                    error(3159, "HY000", "TLS required"); return false;
+                }
+                var secure = (javax.net.ssl.SSLSocket) tls.getSocketFactory().createSocket(socket,
+                        socket.getInetAddress().getHostAddress(), socket.getPort(), true);
+                secure.setUseClientMode(false);
+                secure.setEnabledProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
+                secure.startHandshake();
+                in = secure.getInputStream(); out = new BufferedOutputStream(secure.getOutputStream(), 65536);
+                r = readPacket();
+                if (r == null || r.length <= 32) return false;
+            }
+            in = new BufferedInputStream(in);
             Reader rd = new Reader(r);
             clientCaps = rd.int4();
             if ((clientCaps & CLIENT_PROTOCOL_41) == 0) { error(1251, "08004", "Client does not support protocol 4.1"); return false; }
@@ -166,6 +189,7 @@ final class MySqlServer implements AutoCloseable {
                 error(1045, "28000", "Access denied for user '" + name + "' (using password: " + (auth.length > 0 ? "YES" : "NO") + ")");
                 return false;
             }
+            if (!engine.database.equals(ses.db)) { error(1049, "42000", "Unknown database"); return false; }
             ok(0, 0, null);
             return true;
         }

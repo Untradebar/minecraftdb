@@ -23,6 +23,7 @@ final class MyEngine {
     /** Storage seen by the engine. Implementations must be thread-safe; apply() runs all writes in one world tick. */
     interface Store {
         List<String> tables();
+        default String validateName(String table) { return BookCodec.name(table); }
         void createTable(String table);
         void dropTable(String table);
         List<RestApi.Record> rows(String table);
@@ -370,7 +371,7 @@ final class MyEngine {
         }
         if (st instanceof ShowStmt s) return show(ses, s);
         if (st instanceof SetStmt s) { set(ses, s); return new Result(0, 0, null); }
-        if (st instanceof UseStmt u) { ses.db = u.db(); return new Result(0, 0, null); }
+        if (st instanceof UseStmt u) { if (!database.equals(u.db())) throw new MyError(1049, "42000", "Unknown database"); ses.db = u.db(); return new Result(0, 0, null); }
         if (st instanceof NoopStmt n) {
             if (n.what().equals("SET NAMES")) return new Result(0, 0, null);
             throw new MyError(1235, "42000", n.what() + " is not supported");
@@ -394,8 +395,8 @@ final class MyEngine {
 
     Result create(CreateStmt c) {
         String name;
-        try { name = BookCodec.name(c.table()); }
-        catch (IllegalArgumentException e) { throw new MyAst.MyError(1103, "42000", "Incorrect table name '" + c.table() + "': MinecraftDB names use 1-24 letters, numbers, _ or -"); }
+        try { name = store.validateName(c.table()); }
+        catch (IllegalArgumentException e) { throw new MyAst.MyError(1103, "42000", "Incorrect table name '" + c.table() + "': invalid name or length for this listener"); }
         if (exists(name)) {
             if (c.ifNotExists()) return new Result(0, 0, null);
             throw new MyAst.MyError(1050, "42S01", "Table '" + name + "' already exists");

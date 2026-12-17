@@ -100,13 +100,25 @@ curl -H "Authorization: Bearer $MCDB_API_KEY" -H 'Content-Type: application/json
 
 SQL over your books (`SELECT` since 0.9.0, writes since 0.10.0): `SELECT` with `WHERE`, `GROUP BY`, aggregates and `ORDER BY`, plus `INSERT`, `UPDATE` and `DELETE`. Every row is still one written book, JSON fields are columns (`address.city`). [SQL reference](docs/REST_API.md#sql-queries).
 
+### Remote MySQL profiles (experimental, 0.12.0-rc1)
+
+Use a full JDK with `keytool`. No remote port opens until you opt in. From the Paper console:
+
+```text
+mcdb remote create forum db.example.org 13317 <client-public-IPv4>
+```
+
+Use your own reachable server hostname and the application's outbound IPv4. Allow only that source through your firewall to this TCP port. This does not configure DNS, NAT or hosting rules. Each app needs its own port. Wait for the listener confirmation, then privately read `plugins/MinecraftDB/remote/forum/connection.properties` for host, port, user, password and database. Configure the client to trust `server.pem` and verify the hostname. The generated self-signed certificate lasts 365 days. Never distribute the private key or profile directory. Protect it with filesystem permissions and back it up with the world, including `rooms.properties`.
+
+`mcdb remote disable forum` stops access across restarts. `mcdb remote enable forum` restores it. Profiles use separate, initially empty sets of rooms. Logical names up to 64 letters, digits, underscores or hyphens map to short physical room names. Existing local WordPress and REST settings are unchanged. REST and server administrators still have full access. Use only trusted clients. Remote connections require MySQL TLS, not just HTTPS on the website. Stock phpBB 3.3 MySQLi does not request TLS by default. Applications requiring unsupported SQL features may not install.
+
 ### Optional MySQL text protocol (experimental)
 
 Install **one** `minecraftdb-0.11.0.jar` in Paper's `plugins/` directory. No separate bridge, SQL server or REST listener is required. Start once to generate `plugins/MinecraftDB/config.yml`. With Paper stopped, set `mysql.enabled: true` in the generated mapping and review `mysql.tables` (the twelve default WordPress tables). Only listed rooms are accessible. Restart Paper and connect via TCP loopback on port `13316`, database and user `minecraft`, using the generated `mysql.password`. Never share the config. REST remains independently configurable.
 
 Migrating from a test bridge? Back up the world, config and exports, pause WordPress, stop the bridge and reuse its connection settings before restarting Paper. Keep only one plugin version installed. Check the listener log, existing posts and a draft before resuming traffic. Do not run two writers against the same rooms.
 
-Experimental: no TLS, transactions, prepared statements or DROP TABLE. A statement can partially apply. Each relational room stores a `-mcdb-schema` book and oversized rows use continuation books. Avoid editing those books via REST. Keep WordPress rooms private: they contain account and session data.
+Local listener: no TLS, transactions, prepared statements or DROP TABLE. A statement can partially apply. Each relational room stores a `-mcdb-schema` book and oversized rows use continuation books. Avoid editing those books via REST. Keep WordPress rooms private: they contain account and session data.
 
 For remote access use a TLS reverse proxy with access controls and limits. Do not expose the plain HTTP listener to the internet or embed the bearer key in a public frontend.
 

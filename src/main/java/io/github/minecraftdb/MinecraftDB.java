@@ -38,6 +38,51 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     private final Set<String> protectedBlocks = new HashSet<>();
     private RestApi rest;
     private MySqlServer mysql;
+    private final Map<String, MySqlServer> remote = new HashMap<>();
+    private java.nio.file.Path profiles() { return getDataFolder().toPath().resolve("remote"); }
+
+    private void startProfile(java.nio.file.Path dir) {
+        String app = dir.getFileName().toString();
+        if (stopping || remote.containsKey(app) || !java.nio.file.Files.isRegularFile(dir.resolve("enabled"))) return;
+        try {
+            RemoteAccess.directory(profiles(), app);
+            MySqlServer listener = new RemoteAccess(dir, mysqlStore()).open(getLogger());
+            listener.start(); remote.put(app, listener);
+            getLogger().info("MySQL TLS: " + app + " on port " + listener.port() + ". Private settings: remote/" + app + "/connection.properties");
+        } catch (Exception ex) { getLogger().severe("Cannot start MySQL profile " + app + ": " + ex.getClass().getSimpleName()); }
+    }
+
+    private void remoteCommand(CommandSender sender, String[] args) throws java.io.IOException {
+        if (!(sender instanceof org.bukkit.command.ConsoleCommandSender)) throw new IllegalArgumentException("Server console only");
+        if (args.length < 3) throw new IllegalArgumentException("mcdb remote create <app> <public-host> <port> <client-ip> | enable/disable <app>");
+        var dir = RemoteAccess.directory(profiles(), args[2]);
+        var marker = dir.resolve("enabled");
+        switch (args[1]) {
+            case "create" -> {
+                exact(args, 6);
+                int port = Integer.parseInt(args[4]);
+                if (java.nio.file.Files.exists(dir)) throw new IllegalArgumentException("Profile already exists");
+                Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                    try {
+                        RemoteAccess.setup(dir, args[3], port, args[5]);
+                        Bukkit.getScheduler().runTask(this, () -> startProfile(dir));
+                    } catch (Exception e) { getLogger().severe("Remote setup failed: " + e.getClass().getSimpleName()); }
+                });
+                sender.sendMessage("Generating private connection settings. Wait for the TLS listener confirmation.");
+            }
+            case "enable" -> {
+                if (!java.nio.file.Files.exists(marker)) java.nio.file.Files.createFile(marker);
+                startProfile(dir);
+            }
+            case "disable" -> {
+                java.nio.file.Files.deleteIfExists(marker);
+                MySqlServer listener = remote.remove(args[2]);
+                if (listener != null) listener.close();
+                sender.sendMessage("Remote profile disabled");
+            }
+            default -> throw new IllegalArgumentException("Use create, enable or disable");
+        }
+    }
     private VoidLibrary library;
 
     @Override public org.bukkit.generator.ChunkGenerator getDefaultWorldGenerator(String worldName, String id) {
@@ -124,6 +169,10 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
                 getLogger().severe("MySQL protocol could not start: " + e.getClass().getSimpleName());
             }
         }
+        if (java.nio.file.Files.isDirectory(profiles())) {
+            try (var dirs = java.nio.file.Files.list(profiles())) { dirs.forEach(this::startProfile); }
+            catch (java.io.IOException e) { getLogger().warning("Could not list remote profiles"); }
+        }
         getLogger().info("MinecraftDB enabled with " + protectedBlocks.size() + " protected barrel(s). Use /mcdb help.");
     }
 
@@ -131,6 +180,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         stopping = true;
         if (rest != null) rest.close();
         if (mysql != null) mysql.close();
+        remote.values().forEach(MySqlServer::close); remote.clear();
         for (ImportJob job : jobQueue) job.fail("Server stopped. Re-run the import: existing keys are skipped.");
     }
 
@@ -1124,6 +1174,7 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
         if (args.length == 0) { help(sender); return true; }
         try {
             switch (args[0].toLowerCase(Locale.ROOT)) {
+                case "remote" -> remoteCommand(sender, args);
                 case "library" -> {
                     if (args.length >= 2 && args[1].equalsIgnoreCase("clear-old")) {
                         if (args.length > 3 || (args.length == 3 && !args[2].equalsIgnoreCase("apply"))) throw new IllegalArgumentException("Usage: /mcdb library clear-old [apply]");
@@ -1266,6 +1317,6 @@ public final class MinecraftDB extends JavaPlugin implements Listener {
     }
 
     private static void help(CommandSender sender) {
-        sender.sendMessage("MinecraftDB\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb library clear-old [apply] (remove the retired row layout after migration)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> [force] (force archives records to exports/ first)\n/mcdb forget <table> (unregister only, blocks untouched)\n/mcdb rebind <table> (re-place destroyed barrels empty)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default, apply runs as a background job)\n/mcdb job <id>\n/mcdb reload-index [table]");
+        sender.sendMessage("MinecraftDB\n/mcdb remote create <app> <host> <port> <client-ip> (console only)\n/mcdb library\n/mcdb library rebuild (refresh decoration, barrels untouched)\n/mcdb library clear-old [apply] (remove the retired row layout after migration)\n/mcdb migrate-library [preview|apply]\n/mcdb create <table> (barrel is placed automatically)\n/mcdb adopt <table> (use the empty barrel you look at)\n/mcdb tables\n/mcdb where <table>\n/mcdb put <table> <key> <text>\n/mcdb get <table> <key>\n/mcdb list <table>\n/mcdb delete <table> <key>\n/mcdb drop <table> [force] (force archives records to exports/ first)\n/mcdb forget <table> (unregister only, blocks untouched)\n/mcdb rebind <table> (re-place destroyed barrels empty)\n/mcdb check\n/mcdb stats [table]\n/mcdb export <table> <filename>\n/mcdb import <table> <filename> [apply] [overwrite] (preview by default, apply runs as a background job)\n/mcdb job <id>\n/mcdb reload-index [table]");
     }
 }
