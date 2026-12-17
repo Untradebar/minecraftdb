@@ -247,7 +247,9 @@ final class MyAst {
                 }
                 case "SET": return set();
                 case "USE": next(); return new UseStmt(ident());
-                case "BEGIN": case "COMMIT": case "ROLLBACK": case "START": case "SAVEPOINT": case "RELEASE": case "UNLOCK": case "LOCK":
+                case "START": next(); expectKw("TRANSACTION"); return new NoopStmt("BEGIN");
+                case "BEGIN": case "COMMIT": case "ROLLBACK": next(); kw("WORK"); return new NoopStmt(w);
+                case "SAVEPOINT": case "RELEASE": case "UNLOCK": case "LOCK":
                 case "ANALYZE": case "OPTIMIZE": case "FLUSH": case "CHECK": case "REPAIR": case "DO": case "XA": case "KILL": case "RESET": case "HANDLER":
                     while (!atEnd()) next();
                     return new NoopStmt(w);

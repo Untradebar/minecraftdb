@@ -243,6 +243,24 @@ public final class MyEngineTest {
         eng = original;
         check(one("SELECT post_title FROM wp_posts WHERE ID=1").equals("Reopened"), "same books after reopen");
 
+        q("START TRANSACTION");
+        q("CREATE TABLE bb_config (config_name varchar(255) PRIMARY KEY, config_value text)");
+        check(ses.tx == null, "DDL ends transaction");
+        q("COMMIT");
+        q("START TRANSACTION");
+        q("INSERT INTO bb_config VALUES ('x','one')");
+        q("UPDATE bb_config SET config_value='two' WHERE config_name='x'");
+        check(one("SELECT config_value FROM bb_config").equals("two"), "read pending changes");
+        var other = new MyEngine.Session(2,"minecraft");
+        check(eng.execute(other,"SELECT * FROM bb_config").rows.isEmpty(), "pending changes private");
+        q("ROLLBACK");
+        check(rows("SELECT * FROM bb_config").isEmpty(), "rollback");
+        q("BEGIN"); q("INSERT INTO bb_config VALUES ('x','one')"); q("COMMIT");
+        check(one("SELECT config_value FROM bb_config").equals("one"), "committed book");
+        q("BEGIN"); q("DELETE FROM bb_config WHERE config_name='x'");
+        eng.execute(other,"UPDATE bb_config SET config_value='new' WHERE config_name='x'");
+        check(err("COMMIT") == 1213 && one("SELECT config_value FROM bb_config").equals("new"), "concurrent edit survives");
+        check(err("START REPLICA") != 0, "reject unrelated START");
         // ----- protocol helpers
         check(Arrays.equals(MySqlServer.sha1("abc".getBytes()), HexFormat.of().parseHex("a9993e364706816aba3e25717850c26c9cd0d89d")), "sha1");
 

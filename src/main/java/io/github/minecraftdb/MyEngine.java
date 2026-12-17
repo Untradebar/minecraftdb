@@ -49,10 +49,13 @@ final class MyEngine {
 
     final Store store;
     final String database;
-    private final Map<String, AtomicLong> autoInc = new ConcurrentHashMap<>();
+    private final Map<String, AtomicLong> autoInc;
     private final Object writeLock = new Object();
 
-    MyEngine(Store store, String database) { this.store = store; this.database = database; }
+    MyEngine(Store store, String database) { this(store, database, new ConcurrentHashMap<>()); }
+    private MyEngine(Store store, String database, Map<String,AtomicLong> counters) {
+        this.store = store; this.database = database; this.autoInc = counters;
+    }
 
     // ------------------------------------------------------------------ results
 
@@ -67,6 +70,7 @@ final class MyEngine {
 
     static final class Session {
         String db;
+        Tx tx;
         long lastInsertId, foundRows = -1, rowCount = -1;
         final Map<String, Object> userVars = new HashMap<>();
         final Map<String, Object> sysVars = new HashMap<>();
@@ -363,6 +367,81 @@ final class MyEngine {
 
     Result execute(Session ses, String sql) {
         Stmt st = MyAst.parse(sql);
+        if (st instanceof NoopStmt n && Set.of("BEGIN", "COMMIT", "ROLLBACK").contains(n.what())) {
+            if (n.what().equals("ROLLBACK")) ses.tx = null;
+            else {
+                commit(ses);
+                if (n.what().equals("BEGIN")) ses.tx = new Tx(this);
+            }
+            ses.rowCount = 0;
+            return new Result(0, 0, null);
+        }
+        if (st instanceof CreateStmt || st instanceof AlterStmt || st instanceof DropStmt || st instanceof TruncateStmt)
+            commit(ses); // MySQL DDL ends the current transaction before execution.
+        return (ses.tx == null ? this : ses.tx.engine).executeParsed(ses, st);
+    }
+
+    private void commit(Session ses) {
+        Tx tx = ses.tx;
+        if (tx == null) return;
+        ses.tx = null;
+        synchronized (writeLock) {
+            for (var entry : tx.original.entrySet()) {
+                if (!store.rows(entry.getKey()).equals(entry.getValue()))
+                    throw new MyError(1213, "40001", "Books changed during transaction. Retry.");
+            }
+            for (var entry : tx.pending.entrySet()) {
+                Map<String,RestApi.Record> old = new LinkedHashMap<>();
+                for (var r : tx.original.get(entry.getKey())) old.put(r.key(),r);
+                var writes = new ArrayList<Sql.Write>();
+                for (var r : entry.getValue()) {
+                    var prev = old.remove(r.key());
+                    if (prev == null || !prev.value().equals(r.value()))
+                        writes.add(new Sql.Write(r.key(), r.value(), prev == null ? null : prev.etag(), prev == null, false));
+                }
+                var plan = new ArrayList<Sql.Write>();
+                for (var r : old.values()) plan.add(new Sql.Write(r.key(), null, r.etag(), false, false));
+                plan.addAll(writes);
+                applyAll(entry.getKey(), plan);
+            }
+        }
+    }
+
+    // Per-session copy-on-write. Disconnect discards this object. World writes at commit are not crash-atomic.
+    private static final class Tx implements Store {
+        final MyEngine parent, engine;
+        final Map<String,List<RestApi.Record>> original = new LinkedHashMap<>(), pending = new LinkedHashMap<>();
+        int changes;
+        Tx(MyEngine parent) {
+            this.parent = parent;
+            engine = new MyEngine(this, parent.database, parent.autoInc);
+        }
+        public List<String> tables() { return parent.store.tables(); }
+        public void createTable(String t) { throw new IllegalStateException(); }
+        public void dropTable(String t) { throw new IllegalStateException(); }
+        public List<RestApi.Record> rows(String t) {
+            if (pending.containsKey(t)) return pending.get(t);
+            return original.computeIfAbsent(t, parent.store::rows);
+        }
+        public void apply(String t, List<Sql.Write> writes) {
+            if (changes + writes.size() > 4000) throw new MyError(1105, "HY000", "Transaction exceeds 4000 book changes");
+            Map<String,RestApi.Record> map = new LinkedHashMap<>();
+            for (var r : rows(t)) map.put(r.key(),r);
+            for (var w : writes) {
+                var prev = map.get(w.key());
+                if (w.ifNoneMatch() && prev != null || w.ifMatch() != null && (prev == null || !prev.etag().equals(w.ifMatch())))
+                    throw new MyError(1213, "40001", "Book conflict");
+                if (w.value() == null) map.remove(w.key());
+                else {
+                    BookCodec.encode(w.value());
+                    map.put(w.key(), new RestApi.Record(w.key(), w.value(), prev == null ? 1 : prev.version()+1, UUID.randomUUID().toString()));
+                }
+            }
+            pending.put(t,List.copyOf(map.values())); changes += writes.size();
+        }
+    }
+
+    private Result executeParsed(Session ses, Stmt st) {
         if (st instanceof SelectStmt s) {
             QueryResult q = select(ses, s.s(), null);
             if (s.s().calcFound) ses.foundRows = q.found; else ses.foundRows = q.rows.size();

@@ -130,7 +130,7 @@ final class MySqlServer implements AutoCloseable {
                         case 0x03 -> query(new String(p, 1, p.length - 1, StandardCharsets.UTF_8));
                         case 0x04 -> fieldList(p);
                         case 0x09 -> { seq = 1; writePacket(("Uptime: " + java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime() / 1000 + "  Threads: " + open.size()).getBytes(StandardCharsets.UTF_8)); out.flush(); }
-                        case 0x1f -> { ses.userVars.clear(); ses.sysVars.clear(); ok(0, 0, null); } // COM_RESET_CONNECTION
+                        case 0x1f -> { ses.tx = null; ses.userVars.clear(); ses.sysVars.clear(); ok(0, 0, null); } // COM_RESET_CONNECTION
                         case 0x1b -> { seq = 1; eof(); out.flush(); } // COM_SET_OPTION
                         case 0x16 -> error(1295, "HY000", "Prepared statements are not supported by MinecraftDB; use the text protocol");
                         default -> error(1047, "08S01", "Unknown command " + cmd);
@@ -313,13 +313,13 @@ final class MySqlServer implements AutoCloseable {
         void ok(long affected, long insertId, String info) throws IOException {
             if (seq == 0) seq = 1;
             ByteArrayOutputStream b = new ByteArrayOutputStream();
-            b.write(0); lenenc(b, affected); lenenc(b, insertId); int2(b, STATUS_AUTOCOMMIT); int2(b, 0);
+            b.write(0); lenenc(b, affected); lenenc(b, insertId); int2(b, STATUS_AUTOCOMMIT | (ses.tx == null ? 0 : 1)); int2(b, 0);
             // Omit optional OK text: mysqlnd may interpret it as a length-encoded field.
             writePacket(b.toByteArray()); out.flush();
         }
         void eof() throws IOException {
             ByteArrayOutputStream b = new ByteArrayOutputStream();
-            b.write(0xfe); int2(b, 0); int2(b, STATUS_AUTOCOMMIT);
+            b.write(0xfe); int2(b, 0); int2(b, STATUS_AUTOCOMMIT | (ses.tx == null ? 0 : 1));
             writePacket(b.toByteArray());
         }
         void error(int code, String state, String msg) throws IOException {
