@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0
+
+One Paper JAR, with optional remote MySQL connections. The MySQL interface remains experimental.
+
+- Create a TLS profile per application with separate credentials, a dedicated port and one allowed client IPv4 address. Remote access is off by default.
+- Map logical table names up to 64 characters to short room names. Rows and schemas remain books in barrels.
+- Buffer row changes with `START TRANSACTION` or `BEGIN`, then `COMMIT` or `ROLLBACK`. DDL implicitly commits. A failed commit can partially apply. Full isolation and crash recovery are not provided.
+
+Back up the world and private plugin configuration before upgrading. [Remote setup](https://github.com/Untradebar/minecraftdb/blob/v0.12.0/README.md#remote-mysql-profiles-experimental)
+
 ## 0.11.0
 
 One Paper plugin JAR serves both REST and the experimental MySQL text protocol. No companion process or separate SQL database required.
