@@ -49,7 +49,20 @@ final class MySqlServer implements AutoCloseable {
         this.passwordSha1Sha1 = sha1(sha1(password.getBytes(StandardCharsets.UTF_8)));
         InetAddress addr = InetAddress.getByName(host);
         if (!addr.isLoopbackAddress() && (tls == null || client == null)) throw new IllegalArgumentException("Remote MySQL requires TLS and a client address");
-        server = new ServerSocket(port, 50, addr);
+        if (client == null) {
+            server = new ServerSocket(port, 50, addr);
+        } else {
+            // Profiles allow a single IPv4 source. A dual-stack wildcard would accept
+            // IPv6 localhost, then reject it before clients could fall back to IPv4.
+            var channel = java.nio.channels.ServerSocketChannel.open(StandardProtocolFamily.INET);
+            try {
+                channel.bind(new InetSocketAddress(addr, port), 50);
+                server = channel.socket();
+            } catch (IOException | RuntimeException e) {
+                channel.close();
+                throw e;
+            }
+        }
     }
 
     int port() { return server.getLocalPort(); }
